@@ -10,7 +10,7 @@
 | `branch.sort = -committerdate` | `git branch` lists most-recently-committed first |
 | `rerere.enabled` | Records and replays conflict resolutions across rebases |
 | `rebase.autosquash` / `autostash` / `updateRefs` | Smoother interactive rebases and stacked branches |
-| `diff.algorithm = histogram`, `colorMoved` | Cleaner diffs; moved lines shown distinctly |
+| `diff.algorithm = histogram`, `colorMoved` | Cleaner diffs, with moved lines shown distinctly |
 | `column.ui = auto` | Multi-column branch/tag/status listings |
 | `help.autocorrect = prompt` | Offers the intended command on a typo |
 | `submodule.recurse` | `checkout`, `switch` and `pull` also move submodules to the commit the branch records |
@@ -22,7 +22,7 @@ Name and email are set per-machine in `~/.gitconfig.local` (see [Machine-local f
 
 **difftastic** — `git dft` is `git diff` through [difftastic](https://github.com/Wilfred/difftastic), which compares syntax trees, so a moved argument or a re-wrapped expression shows as what changed rather than as two whole lines. It takes `git diff`'s arguments (`git dft --staged`, `git dft HEAD~1`). In lazygit, `|` switches the diff panel between delta and difftastic. delta stays the default pager everywhere.
 
-**lazygit** — theme (Catppuccin via [catppuccin/lazygit](https://github.com/catppuccin/lazygit), blue accent; Gruvbox and [dracula/lazygit](https://github.com/dracula/lazygit) adapted to match) follows the active theme picker. `config.yml` holds everything except the theme; each variant's colors live in a separate `{variant}.yml` and are merged in via the `LG_CONFIG_FILE` env var (set in `.zshrc`) rather than baked into `config.yml` directly. Diffs are rendered by delta (same theme and line numbers as `git diff`), with Nerd Font icons. Machine-local settings, such as `services:` for a self-hosted GitLab, go in `~/.config/lazygit/config.local.yml`, which `.zshrc` appends to `LG_CONFIG_FILE` when it exists.
+**lazygit** — theme (Catppuccin via [catppuccin/lazygit](https://github.com/catppuccin/lazygit), blue accent, with Gruvbox and [dracula/lazygit](https://github.com/dracula/lazygit) adapted to match) follows the active theme picker. `config.yml` holds everything except the theme. Each variant's colors live in a separate `{variant}.yml` and are merged in via the `LG_CONFIG_FILE` env var (set in `.zshrc`) rather than baked into `config.yml` directly. Diffs are rendered by delta (same theme and line numbers as `git diff`), with Nerd Font icons. Machine-local settings, such as `services:` for a self-hosted GitLab, go in `~/.config/lazygit/config.local.yml`, which `.zshrc` appends to `LG_CONFIG_FILE` when it exists.
 
 ## Bitwarden for git credentials
 
@@ -39,7 +39,7 @@ For HTTPS remotes (a self-hosted GitLab, say), git asks the Bitwarden vault for 
    - **URI**: the host, e.g. `https://gitlab.example.com`
    - **Username**: your GitLab username
    - **Password**: a GitLab **personal access token** (`read_repository` + `write_repository`), not your account password — with 2FA on, GitLab rejects the account password over HTTPS. Create it under *GitLab → Preferences → Access Tokens*.
-4. Log in: the first `bwu` does it for you (email, master password, 2FA code); or run `bw login` yourself once.
+4. Log in: the first `bwu` does it for you (email, master password, 2FA code). Or run `bw login` yourself once.
 
 **Each session**
 
@@ -49,7 +49,7 @@ git pull                 # fills the credentials from the vault, no prompt
 bwl                      # lock again when done (optional — see below)
 ```
 
-`bwu` exports `BW_SESSION` into the current shell only. `git`, `lazygit` and `nvim` started from that shell inherit it; other terminals stay locked until you run `bwu` there. Nothing is written to disk, and closing the shell discards the key. `bwl` locks the vault and invalidates the key for every shell.
+`bwu` exports `BW_SESSION` into the current shell only. `git`, `lazygit` and `nvim` started from that shell inherit it. Other terminals stay locked until you run `bwu` there. Nothing is written to disk, and closing the shell discards the key. `bwl` locks the vault and invalidates the key for every shell.
 
 **Getting a repo onto another machine**
 
@@ -71,7 +71,7 @@ bw login                                  # once; then bwu and git clone as usua
 |---|---|
 | You can copy files | Clone on your own machine, then `rsync -a --exclude .git <dir>/ <host>:<dir>/` (or `scp -r`). Nothing is stored on the server |
 | You ssh in from your own machine | `ssh -A <host>`, then `git clone git@gitlab.example.com:<group>/<repo>.git` — see agent forwarding below |
-| You must clone over HTTPS | `bwu` and `bwcp gitlab.example.com` on your machine; on the server `git -c credential.helper= clone https://…`, type your username and paste the token at `Password:` |
+| You must clone over HTTPS | `bwu` and `bwcp gitlab.example.com` on your machine. On the server `git -c credential.helper= clone https://…`, type your username and paste the token at `Password:` |
 | No laptop and no browser | Put the `bw` binary on the server (`bw-linux-arm64-<version>.zip` for a Jetson, from [bitwarden/clients releases](https://github.com/bitwarden/clients/releases?q=cli-v)), `bw login`, `export BW_SESSION=$(bw unlock --raw)`, then clone with an inline helper (below), and `bw logout` afterwards — it removes the cached vault |
 
 ```bash
@@ -83,10 +83,10 @@ git -c credential.helper='!f() { [ "$1" = get ] && printf "username=%s\npassword
 
 **Agent forwarding (`ssh -A`)** lets the remote machine use the key held by your local ssh agent without ever receiving it: GitLab's challenge travels back through your ssh connection and your agent answers it.
 
-- Needs the key loaded locally (`ssh-add -l` lists it; otherwise `ssh-add ~/.ssh/<key>`), its public half on your GitLab account, a route from the remote machine to GitLab, and a server that allows forwarding (the default; hardened hosts may not).
+- Needs the key loaded locally (`ssh-add -l` lists it, and `ssh-add ~/.ssh/<key>` loads it), its public half on your GitLab account, a route from the remote machine to GitLab, and a server that allows forwarding (the default, though hardened hosts may not).
 - Check on the remote: `ssh-add -l` should list your key, and `ssh -T git@gitlab.example.com` greets you by name.
-- It exists only while the connection is open. After `exit` nothing is left behind and the clone keeps working; pulling or pushing over SSH needs another `-A` session.
-- With `kitten ssh`, "the connection" is kitty's shared master, which stays open after `exit` until kitty quits, and a later `-A` login reuses a master opened without it (`ssh-add -l` then finds no agent). `.config/kitty/ssh.conf` turns sharing off for `*.local` and `192.168.*` hosts; add other hosts you forward to there. To close a master now: `ssh -O exit -o ControlPath=/run/user/$UID/kssh-<kitty-pid>-%C <user>@<host>`.
+- It exists only while the connection is open. After `exit` nothing is left behind and the clone keeps working. Pulling or pushing over SSH needs another `-A` session.
+- With `kitten ssh`, "the connection" is kitty's shared master, which stays open after `exit` until kitty quits, and a later `-A` login reuses a master opened without it (`ssh-add -l` then finds no agent). `.config/kitty/ssh.conf` turns sharing off for `*.local` and `192.168.*` hosts. Add other hosts you forward to there. To close a master now: `ssh -O exit -o ControlPath=/run/user/$UID/kssh-<kitty-pid>-%C <user>@<host>`.
 - While connected, root on the remote machine can use your agent to authenticate as you (it can't copy the key). Use it only on hosts you trust, and enable it per host (`ForwardAgent yes` under that `Host` in `~/.ssh/config`), never for `Host *`.
 
 **What it will and won't do**

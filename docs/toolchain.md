@@ -1,6 +1,6 @@
 # Build toolchain
 
-The C/C++ toolchain is installed at exact versions, so builds and formatting are the same on every machine. This page covers the pins and how to change them; [installation.md](installation.md) lists everything else `--setup` installs.
+The C/C++ toolchain is installed at exact versions, so builds and formatting are the same on every machine. This page covers the pins and how to change them. [installation.md](installation.md) lists everything else `--setup` installs.
 
 ## Pinned tool versions
 
@@ -17,7 +17,7 @@ The build toolchain is installed at exact versions, set in [`versions`](../versi
 
 Powerlevel10k and the five Oh My Zsh plugins (zsh-autosuggestions, zsh-syntax-highlighting, fzf-tab, fzf-git, zsh-bat) are pinned in the same file, by commit.
 
-`--setup` installs each one at exactly that version, moving down as well as up, and `--verify` fails when one has drifted. To change one on a single machine, put the same `key=version` line in `~/.config/dotfiles/versions` (untracked) and re-run `./install.sh --setup`; `latest` tracks upstream instead. Tools not in the file always track the newest release.
+`--setup` installs each one at exactly that version, moving down as well as up, and `--verify` fails when one has drifted. To change one on a single machine, put the same `key=version` line in `~/.config/dotfiles/versions` (untracked) and re-run `./install.sh --setup`. `latest` tracks upstream instead. Tools not in the file always track the newest release.
 
 ## Choosing an LLVM version
 
@@ -38,8 +38,8 @@ LLVM 18 and older were built on Ubuntu 18.04 and need `libtinfo.so.5`, which Ubu
 
 Rust crates that parse C headers (bindgen, clang-sys) load libclang by themselves. With the apt compiler they find apt's libclang-19, which matches it. Without a `clang=` line, `.zshrc` sets `LIBCLANG_PATH=/opt/llvm/lib` whenever the `clang` on `PATH` comes from that tree, so the library always matches the driver.
 
-The pinned version owns `lld`, `ld.lld`, `clangd`, `clang-format`, `clang-tidy` and the `llvm-*` utilities on `PATH`. `clang` and `clang++` come from apt's `clang-19` while `versions` has a `clang=` line; remove it and they come from `/opt/llvm` too. Both editors invoke bare `clangd` off `PATH`, so they follow the pin with no config changes.
+The pinned version owns `lld`, `ld.lld`, `clangd`, `clang-format`, `clang-tidy` and the `llvm-*` utilities on `PATH`. `clang` and `clang++` come from apt's `clang-19` while `versions` has a `clang=` line. Remove it and they come from `/opt/llvm` too. Both editors invoke bare `clangd` off `PATH`, so they follow the pin with no config changes.
 
-**Switching is a symlink repoint, not a download.** The previous version is kept under `/opt` — `/opt/llvm` is a stable alias for whichever versioned tree is active, and the `/usr/local/bin` entry points all go through it. Two trees are kept (the active one and the most recently installed other one); anything beyond that is pruned automatically, and `--llvm clean` drops the spare. Budget ~7-12GB per tree.
+**Switching is a symlink repoint, not a download.** The previous version is kept under `/opt` — `/opt/llvm` is a stable alias for whichever versioned tree is active, and the `/usr/local/bin` entry points all go through it. Two trees are kept (the active one and the most recently installed other one). Anything beyond that is pruned automatically, and `--llvm clean` drops the spare. Budget ~7-12GB per tree.
 
 One upstream wrinkle worth knowing about: LLVM renamed its Linux release assets at 19.1.0, so 18.x and below ship as `clang+llvm-<version>-x86_64-linux-gnu-ubuntu-NN.NN.tar.xz` while 19.1.0+ ship as `LLVM-<version>-Linux-X64.tar.xz` (Linux ARM64 only exists from 20.1.0). `--llvm` resolves the right asset name per version, so both naming schemes work and the directory under `/opt` is named after whichever one upstream published.

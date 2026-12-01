@@ -39,7 +39,7 @@ cd ~/dotfiles
 ./install.sh -s        # full setup on a fresh machine (asks for sudo once)
 ```
 
-Then log out and back in, so the session starts with zsh, and open kitty. Near the end, setup asks for your git name and email and for a personal or work profile; nothing in the repo is tied to one person.
+Then log out and back in, so the session starts with zsh, and open kitty. Near the end, setup asks for your git name and email and for a personal or work profile. Nothing in the repo is tied to one person.
 
 | Command | What it does |
 |---|---|

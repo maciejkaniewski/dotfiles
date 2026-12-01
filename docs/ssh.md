@@ -16,7 +16,7 @@ shared settings. `--setup` copies it from `.ssh/config.local.work` or
 `.ssh/config.local.personal` along with `~/.zshrc.local`. The work one covers
 machines on the local network (`*.local`, `192.168.*`): it has a commented-out
 `User` line for a default login, and records a new or reflashed machine's host key without asking
-(`accept-new`; a changed key for a host already in `known_hosts` is still
+(`accept-new`, but a changed key for a host already in `known_hosts` is still
 refused). On a machine set up before this existed, copy it by hand:
 `install -m 600 ~/dotfiles/.ssh/config.local.work ~/.ssh/config.local`. ssh
 refuses config files that group or others can write, so `install.sh` keeps

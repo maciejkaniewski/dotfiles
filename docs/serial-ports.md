@@ -35,13 +35,13 @@ Watching for plug and unplug — Ctrl-C to stop
 |---|---|
 | `ports` | Lists every USB serial port: product string, serial number, driver, latency timer, USB port and stable path. FT2232/FT4232 channels are named `(A)`, `(B)`, … A name a local udev rule gives a port (`SYMLINK+="debug-uart"`) shows in an ALIAS column, which appears only when some port has one |
 | `ports -w` | Lists them, then prints a timestamped `+` or `−` line each time an adapter is plugged in or out, until `Ctrl-C` |
-| `ports --notify` | Sends a desktop notification each time an adapter is plugged in or out, naming its ttys, aliases and product; the channels of a multi-channel adapter arrive as one notification. Meant to run in the background: the [niri](niri.md) session starts it at login, and a second copy exits at once |
+| `ports --notify` | Sends a desktop notification each time an adapter is plugged in or out, naming its ttys, aliases and product. The channels of a multi-channel adapter arrive as one notification. Meant to run in the background: the [niri](niri.md) session starts it at login, and a second copy exits at once |
 | `ports share DEVICE [PORT]` | Shares DEVICE on the network on TCP PORT as well as whatever is shared already, now and at boot, or moves it to PORT (below) |
-| `ports unshare DEVICE\|PORT` | Stops sharing that one; the others stay shared and connected |
-| `ports unshare [--all]` | Stops sharing all of them, now and at boot. Bare, only when one is shared; with several it lists them and asks which |
-| `ports firewall` | Opens exactly the shared ports in ufw and closes any it opened before that are no longer shared. `share` and `unshare` do this themselves; `--setup` runs it once after turning the firewall on |
+| `ports unshare DEVICE\|PORT` | Stops sharing that one. The others stay shared and connected |
+| `ports unshare [--all]` | Stops sharing all of them, now and at boot. Bare, only when one is shared. With several it lists them and asks which |
+| `ports firewall` | Opens exactly the shared ports in ufw and closes any it opened before that are no longer shared. `share` and `unshare` do this themselves. `--setup` runs it once after turning the firewall on |
 
-Colours follow the theme picked with `--theme`, in the same roles as the prompt; the latency shows green at 1 ms and orange at anything else. Piped output is plain text.
+Colours follow the theme picked with `--theme`, in the same roles as the prompt. The latency shows green at 1 ms and orange at anything else. Piped output is plain text.
 
 The stable path (`/dev/serial/by-id/…`) is created by udev for every adapter. It names the adapter by its product and serial number, so it stays the same whichever USB socket it is in and whichever `ttyUSB` number it gets — usually no need for a per-device alias. Pass it to any tool that takes a port.
 
@@ -62,13 +62,13 @@ DEVICE        PRODUCT            SERIAL    DRIVER    LATENCY  PORT  SHARED  STAB
   One client per port: whoever connects last takes it.
 ```
 
-`ttyUSB0` means `/dev/ttyUSB0`; an alias or a stable path works too. PORT defaults to the one DEVICE is already shared on, else the first free from 4000. `ports unshare` takes a device or a port: `ports unshare ttyACM0` and `ports unshare 4001` are the same.
+`ttyUSB0` means `/dev/ttyUSB0`. An alias or a stable path works too. PORT defaults to the one DEVICE is already shared on, else the first free from 4000. `ports unshare` takes a device or a port: `ports unshare ttyACM0` and `ports unshare 4001` are the same.
 
-- **ser2net is built from source, not taken from apt.** `--setup` (or `./install.sh --ser2net` alone) builds the newest tags of [ser2net](https://github.com/cminyard/ser2net) and [gensio](https://github.com/cminyard/gensio), the library that speaks RFC 2217 for it, into `/usr/local`, and installs [`etc/systemd/system/ser2net.service`](../etc/systemd/system/ser2net.service) disabled; `share` enables it. Ubuntu's ser2net 4.6.0 never answers an RFC 2217 PURGE-DATA, which clients such as pyserial wait for before they open the port, so it is removed (its `/etc/ser2net.yaml` stays). Re-running picks up newer tags; build logs go to `~/.cache/dotfiles/`.
+- **ser2net is built from source, not taken from apt.** `--setup` (or `./install.sh --ser2net` alone) builds the newest tags of [ser2net](https://github.com/cminyard/ser2net) and [gensio](https://github.com/cminyard/gensio), the library that speaks RFC 2217 for it, into `/usr/local`, and installs [`etc/systemd/system/ser2net.service`](../etc/systemd/system/ser2net.service) disabled. `share` enables it. Ubuntu's ser2net 4.6.0 never answers an RFC 2217 PURGE-DATA, which clients such as pyserial wait for before they open the port, so it is removed (its `/etc/ser2net.yaml` stays). Re-running picks up newer tags. Build logs go to `~/.cache/dotfiles/`.
 - **The config is generated, never edited.** `share` and `unshare` rewrite `/etc/ser2net.yaml`, one connection per shared adapter, with what matters fixed: `telnet(rfc2217)`, so the client can set the baud rate and send BREAKs, and `tcp(nodelay)`, without which ser2net holds back the second half of any reply longer than one FTDI USB packet (62 bytes) and reads time out. The first `share` keeps what was there before as `/etc/ser2net.yaml.orig`.
-- **Adding or removing one share leaves the others connected.** A change reloads ser2net (SIGHUP) instead of restarting it. A share being removed is disabled first, which kicks its client off at once; deleted outright, ser2net would keep it until the client disconnected.
-- **Ethernet, not Wi-Fi.** Over Wi-Fi a remote bench sees timeouts; over a cable it needs no extra latency flags. The address list puts Ethernet first.
+- **Adding or removing one share leaves the others connected.** A change reloads ser2net (SIGHUP) instead of restarting it. A share being removed is disabled first, which kicks its client off at once. Deleted outright, ser2net would keep it until the client disconnected.
+- **Ethernet, not Wi-Fi.** Over Wi-Fi a remote bench sees timeouts. Over a cable it needs no extra latency flags. The address list puts Ethernet first.
 - **No password.** Anyone on the network can open the port while it is shared, which is why the last `unshare` disables it at boot as well.
 - **The firewall follows the shares.** `--setup` turns ufw on with incoming connections blocked, so with ufw on `share` adds an allow rule for its TCP port (commented `ports share`) and `unshare` removes it. Rules added by hand are left alone. With ufw off, nothing changes.
-- **This machine can still use the adapter** while nobody is connected; ser2net opens it only for a client. Or connect through the share like everyone else: `rfc2217://localhost:4000`.
+- **This machine can still use the adapter** while nobody is connected. ser2net opens it only for a client. Or connect through the share like everyone else: `rfc2217://localhost:4000`.
 - **A stable path survives replugging.** `ports share /dev/serial/by-id/…` keeps sharing the same adapter whichever `ttyUSB` number it gets next time.
