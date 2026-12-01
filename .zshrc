@@ -20,6 +20,8 @@ ZSH_THEME="powerlevel10k/powerlevel10k"
 # earlier so the highlighter can wrap them. fzf-tab has to load after compinit
 # (Oh My Zsh runs it before any plugin) but before those two widget wrappers.
 plugins=(git zsh-bat fzf fzf-tab zsh-autosuggestions zsh-syntax-highlighting)
+# Claude Code's shells (CLAUDECODE=1) take cat's own flags, which bat rejects.
+[[ -n $CLAUDECODE ]] && plugins=(${plugins:#zsh-bat})
 
 # Catppuccin's zsh-syntax-highlighting colors must be sourced BEFORE the
 # plugin activates (set by install.sh; per the upstream port's own README).
@@ -332,8 +334,9 @@ nv() { nvim "${@:-.}" }
 # direnv — the hook that loads and unloads a directory's .envrc as you cd
 (( ! ${+commands[direnv]} )) || emulate zsh -c "$(direnv hook zsh)"
 
-# eza — modern ls (theme from ~/.config/eza/theme.yml, set by the theme picker)
-if command -v eza &>/dev/null; then
+# eza — modern ls (theme from ~/.config/eza/theme.yml, set by the theme picker).
+# Not in Claude Code's shells, where ls -t and friends must mean what ls means.
+if [[ -z $CLAUDECODE ]] && command -v eza &>/dev/null; then
   alias ls='eza --group-directories-first --icons=auto'
   alias ll='eza -lah --group-directories-first --icons=auto --git'
   alias la='eza -a  --group-directories-first --icons=auto'
