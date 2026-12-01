@@ -85,7 +85,7 @@ At the end of `--setup` you are asked for your git name and email, which go into
 | [Meson](https://mesonbuild.com/) | latest | Build system for C projects that use it (`uv tool`; apt's is too old for C23 projects, which need ≥ 1.4) |
 | [Arm GNU Toolchain](https://gitlab.arm.com/tooling/gnu-toolchains-for-arm) | 15.3.rel1 | Bare-metal `arm-none-eabi-gcc`/`g++`/`gdb`/`objcopy`/etc. cross-toolchain (GitLab generic package — not packaged for apt at all) |
 | [LLVM/Clang tools](https://github.com/llvm/llvm-project) | 18.1.8 | `clangd`, `clang-format`, `clang-tidy`, `clang`, `lld` (GitHub release; ~1-2GB download, 7-12GB extracted — only the entry points are symlinked out of the full LLVM tree, on `PATH` for Neovim and the CLI). Change it with `--llvm` — see [Choosing an LLVM version](toolchain.md#choosing-an-llvm-version) |
-| [Rust](https://www.rust-lang.org/) | stable | `rustc`, `cargo`, `rustfmt`, `clippy` (official rustup installer; also builds the tree-sitter CLI on glibc < 2.39) |
+| [Rust](https://www.rust-lang.org/) | stable | `rustc`, `cargo`, `rustfmt`, `clippy`, `rust-analyzer` (official rustup installer; also builds the tree-sitter CLI on glibc < 2.39) |
 
 **Python**
 

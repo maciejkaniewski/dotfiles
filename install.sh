@@ -1819,6 +1819,8 @@ install_fonts() {
 # `curl | sh` script — no checksum/signature check, just the upstream-
 # recommended method. Accepted tradeoff: trusting the origin host, same as
 # running any other vendor-provided installer.
+# These installers, and rustup's, uv's and Claude Code's, are saved to a file
+# before sh runs them. Piped, a failed download ran an empty script and passed.
 install_kitty() {
   install_kitty_app
   [[ -x "$HOME/.local/kitty.app/bin/kitty" ]] && kitty_desktop_files
@@ -1857,8 +1859,9 @@ install_kitty_app() {
       log_skip "Kitty $v"; return
     fi
   fi
+  local script="$SCRIPT_TMPDIR/kitty-install.sh"
   run_spin "installing Kitty $latest..." \
-    bash -c "curl -fsSL https://sw.kovidgoyal.net/kitty/installer.sh | sh /dev/stdin launch=n" \
+    bash -c "curl -fsSL https://sw.kovidgoyal.net/kitty/installer.sh -o '$script' && sh '$script' launch=n" \
     && log_ok "Kitty $latest installed" \
     || log_error "Kitty" "install failed"
 
@@ -1984,12 +1987,21 @@ install_rust() {
     else
       log_skip "Rust $v"
     fi
-    return
+  else
+    local script="$SCRIPT_TMPDIR/rustup-install.sh"
+    run_spin "installing Rust (rustup, stable)..." \
+      bash -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o '$script' && sh '$script' -y" \
+      && log_ok "Rust $("$rustc" --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+') installed" \
+      || { log_error "Rust" "install failed"; return; }
   fi
-  run_spin "installing Rust (rustup, stable)..." \
-    bash -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y" \
-    && log_ok "Rust $("$rustc" --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+') installed" \
-    || log_error "Rust" "install failed"
+  # rustup's rust-analyzer always matches the installed toolchain.
+  if "$rustup" component list --installed 2>/dev/null | grep -q '^rust-analyzer'; then
+    log_skip "rust-analyzer"
+  else
+    run_spin "adding rust-analyzer..." "$rustup" component add rust-analyzer \
+      && log_ok "rust-analyzer (rustup component)" \
+      || log_error "rust-analyzer" "rustup component add failed"
+  fi
 }
 
 # nvim-treesitter's `main` branch compiles parsers locally and needs the
@@ -2089,8 +2101,9 @@ install_omz() {
   if [[ -d "$HOME/.oh-my-zsh" ]]; then
     log_skip "Oh My Zsh"; return
   fi
+  local script="$SCRIPT_TMPDIR/omz-install.sh"
   run_spin "installing Oh My Zsh..." \
-    bash -c "RUNZSH=no CHSH=no sh -c \"\$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)\"" \
+    bash -c "curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh -o '$script' && RUNZSH=no CHSH=no sh '$script'" \
     && log_ok "Oh My Zsh" \
     || { log_error "Oh My Zsh" "install failed"; return; }
   # OMZ generates a default ~/.zshrc — remove it so our symlink can be created
@@ -2115,6 +2128,8 @@ declare -A OMZ_REPOS=(
 # whatever commit it had on the day it was made, and machines drifted apart.
 install_omz_plugins() {
   local custom="${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}"
+  # A clone would create ~/.oh-my-zsh, which install_omz then takes as installed.
+  [[ -f "$HOME/.oh-my-zsh/oh-my-zsh.sh" ]] || { log_skip "Zsh plugins (Oh My Zsh isn't installed)"; return; }
 
   local builtins=(fzf git)
   for p in "${builtins[@]}"; do
@@ -2170,8 +2185,9 @@ install_uv() {
       || log_error "uv" "update failed (installed some way other than the standalone installer?)"
     return
   fi
+  local script="$SCRIPT_TMPDIR/uv-install.sh"
   run_spin "installing uv $latest..." \
-    bash -c "curl -LsSf https://astral.sh/uv/$latest/install.sh | UV_NO_MODIFY_PATH=1 sh" \
+    bash -c "curl -LsSf https://astral.sh/uv/$latest/install.sh -o '$script' && UV_NO_MODIFY_PATH=1 sh '$script'" \
     && log_ok "uv $latest installed" \
     || log_error "uv" "install failed"
 }
@@ -2295,9 +2311,9 @@ install_claude() {
 
   remove_npm_claude
 
-  local bin="$HOME/.local/bin/claude"
+  local bin="$HOME/.local/bin/claude" script="$SCRIPT_TMPDIR/claude-install.sh"
   if [[ ! -x "$bin" ]]; then
-    run_spin "installing Claude Code..." bash -c "curl -fsSL https://claude.ai/install.sh | bash" \
+    run_spin "installing Claude Code..." bash -c "curl -fsSL https://claude.ai/install.sh -o '$script' && bash '$script'" \
       && log_ok "Claude Code $("$bin" --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+' | head -1)" \
       || log_error "Claude Code" "install failed"
     return
