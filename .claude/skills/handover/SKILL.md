@@ -14,7 +14,8 @@ nothing about it goes in memory.
 
 1. In a repo, put it at `$(git rev-parse --show-toplevel)/HANDOVER.md`. Keep it out of
    `git status` without touching the shared `.gitignore`, by adding `HANDOVER.md` to
-   `$(git rev-parse --git-common-dir)/info/exclude` if it is not listed there yet.
+   `$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude` if it is not listed
+   there yet. Without the absolute form, `git -C <repo>` gives a `.git` relative to the shell.
 2. Rewrite the whole file. The first line is
    `# <repo or topic> handover, updated <YYYY-MM-DD> (never commit it)`. Then come these sections,
    each only when it has something in it.
