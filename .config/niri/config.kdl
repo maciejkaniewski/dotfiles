@@ -63,12 +63,9 @@ layout {
 prefer-no-csd
 
 environment {
-    // nmtui, if run, in the terminal's own colours, which the
-    // theme picker sets, instead of newt's fixed blue and red.
     // Eclipse's DevStyle (STM32CubeIDE) asks for this at every start under
-    // Wayland: WebKitGTK's compositing clashes with Java AWT there.
+    // Wayland, where WebKitGTK's compositing clashes with Java AWT.
     WEBKIT_DISABLE_COMPOSITING_MODE "1"
-    NEWT_COLORS "root=default,default;border=blue,default;window=default,default;shadow=default,default;title=brightblue,default;button=black,blue;actbutton=black,magenta;compactbutton=lightgray,default;checkbox=lightgray,default;actcheckbox=black,blue;entry=white,black;disentry=gray,default;label=default,default;listbox=default,default;actlistbox=black,blue;sellistbox=blue,default;actsellistbox=black,blue;textbox=default,default;acttextbox=black,blue;helpline=default,default;roottext=default,default;emptyscale=,black;fullscale=,blue"
 }
 
 hotkey-overlay {
@@ -194,7 +191,7 @@ window-rule {
     opacity 0.92
 }
 
-// Floating windows (dialogs, nmtui, the calculator) cast a deeper shadow and
+// Floating windows (dialogs, the calculator) cast a deeper shadow and
 // blur what's behind them, so they read as lifted above the tiles. The windows
 // under them included: niri's default (xray) blurs only the wallpaper and
 // skips them. That kind is experimental in niri: redone whenever the window
@@ -317,10 +314,10 @@ window-rule {
     min-height 340
 }
 
-// The terminal tools Waybar opens: Wi-Fi, sound, Bluetooth and disk, each in a
+// The terminal tools Waybar opens for sound, Bluetooth and disk, each in a
 // floating kitty of the same size.
 window-rule {
-    match app-id="^kitty$" title="^(nmtui|pulsemixer|bluetui|disk)$"
+    match app-id="^kitty$" title="^(pulsemixer|bluetui|disk)$"
     open-floating true
     default-column-width { fixed 900; }
     default-window-height { fixed 560; }
