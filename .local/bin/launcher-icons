@@ -12,7 +12,7 @@
 # - ARandR names "display", which Papirus doesn't have as an app icon.
 # Each fix is a copy of the launcher in ~/.local/share/applications, which wins
 # over the system or flatpak one of the same name, marked so a copy whose
-# original is gone is removed again.
+# original is gone is removed again, and one whose original changed is redone.
 #
 # Run by install.sh --niri and by niri at login, so an app installed since is
 # fixed by the next login. Prints the names of the launchers it fixed; quiet
@@ -29,7 +29,7 @@ main() {
   mkdir -p "$apps"
   for f in "$apps"/*.desktop; do
     src=$(sed -n "s|^$mark ||p" "$f" 2>/dev/null)
-    [[ -n "$src" && ! -f "$src" ]] && rm -f "$f" "$pngs/${f##*/}.png"
+    [[ -n "$src" && ( ! -f "$src" || "$src" -nt "$f" ) ]] && rm -f "$f" "$pngs/${f##*/}.png"
   done
   for b in "${bases[@]}" "$HOME/.local/share"; do
     for f in "$b"/applications/*.desktop; do files+=("$f"); done
