@@ -27,8 +27,10 @@ nothing about it goes in memory.
      lands.
 3. At most about 80 lines. Hashes, numbers and links, not the story of the session.
 4. End with a one-line prompt for the next session. Suggest `/clear` when the work moves to a new
-   session, after `/rename <ticket or topic>` if the user wants to find this one again. Suggest
-   `/compact` instead when the same work goes on here.
+   session, and `/compact` when the same work goes on here. `/clear` carries the session's name
+   over, so a `/rename` before it leaves two sessions with one name. If the user wants a name,
+   suggest `/rename <ticket or topic>` right after `/clear`. That names the new session and leaves
+   this one as it was.
 
 ## Picking it up
 
