@@ -460,6 +460,7 @@ apt_get() {
 # every variant once so the download URLs below work on both amd64 and arm64.
 # ARCH_GENERIC covers the common "x86_64"/"aarch64" Rust-target-style naming shared
 # by StyLua, ripgrep, fd, zoxide, cmake and btop's release assets.
+# shellcheck disable=SC2034  # some are read only in RELEASES' URLs, through eval
 case "$(dpkg --print-architecture 2>/dev/null || uname -m)" in
   arm64 | aarch64)
     ARCH_DEB=arm64;  ARCH_FZF=arm64;  ARCH_LG=arm64;  ARCH_GENERIC=aarch64;  ARCH_NVIM=arm64;  ARCH_TS=arm64
@@ -703,406 +704,85 @@ install_apt_packages() {
   return 0   # only the sudo failure above stops --setup, not one failed package
 }
 
-install_bat() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "sharkdp/bat"
-  if [[ -z "$latest" ]]; then
-    if command_exists bat; then
-      log_skip "bat $(bat --version | awk '{print $2}') (could not check latest)"; return
-    else
-      log_error "bat" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists bat; then
-    local v; v=$(bat --version | awk '{print $2}')
-    if version_lt "$v" "$latest"; then
-      log_warn "bat $v → upgrading to $latest"
-    else
-      log_skip "bat $v"; return
-    fi
-  fi
-  local deb="/tmp/bat_${latest}_${ARCH_DEB}.deb"
-  run_spin "downloading bat $latest..." \
-    curl -fsSL "https://github.com/sharkdp/bat/releases/download/v${latest}/bat_${latest}_${ARCH_DEB}.deb" -o "$deb" \
-    && log_ok "downloaded bat $latest" || { log_error "bat" "download failed"; return; }
-  run_spin "installing bat $latest..." \
-    bash -c "sudo dpkg -i '$deb' && rm '$deb'" \
-    && log_ok "bat $latest installed" \
-    || log_error "bat" "install failed"
+# Command-line tools from their GitHub (glab: GitLab) releases, as apt's copies
+# run one to several major versions behind upstream and 22.04 has no eza at
+# all. Binaries go to /usr/local/bin, ahead of /usr/bin on PATH, and a .deb
+# upgrades the apt package of the same name in place.
+#
+# Each row is label|version command|latest-version command|asset URL|the
+# binaries inside the archive, or the name a bare binary is installed as. $v is
+# the version being installed. The label in lowercase is the tool's key
+# in the versions file, so a line there pins it. fzf is checked at
+# /usr/local/bin, so an fzf elsewhere on PATH doesn't count as installed.
+RELEASES=(
+  'bat|bat --version|github_latest sharkdp/bat|https://github.com/sharkdp/bat/releases/download/v$v/bat_${v}_$ARCH_DEB.deb|'
+  'delta|delta --version|github_latest dandavison/delta|https://github.com/dandavison/delta/releases/download/$v/git-delta_${v}_$ARCH_DEB.deb|'
+  'difftastic|difft --version|github_latest Wilfred/difftastic|https://github.com/Wilfred/difftastic/releases/download/$v/difft-$v-$ARCH_DIFFT.tar.gz|difft'
+  'fzf|/usr/local/bin/fzf --version|github_latest junegunn/fzf|https://github.com/junegunn/fzf/releases/download/v$v/fzf-$v-linux_$ARCH_FZF.tar.gz|fzf'
+  'eza|eza --version|github_latest eza-community/eza|https://github.com/eza-community/eza/releases/download/v$v/eza_$ARCH_EZA.tar.gz|eza'
+  'ripgrep|rg --version|github_latest BurntSushi/ripgrep|https://github.com/BurntSushi/ripgrep/releases/download/$v/ripgrep-$v-$ARCH_GENERIC-unknown-linux-musl.tar.gz|ripgrep-$v-$ARCH_GENERIC-unknown-linux-musl/rg'
+  'fd|fd --version|github_latest sharkdp/fd|https://github.com/sharkdp/fd/releases/download/v$v/fd-v$v-$ARCH_GENERIC-unknown-linux-gnu.tar.gz|fd-v$v-$ARCH_GENERIC-unknown-linux-gnu/fd'
+  'zoxide|zoxide --version|github_latest ajeetdsouza/zoxide|https://github.com/ajeetdsouza/zoxide/releases/download/v$v/zoxide-$v-$ARCH_GENERIC-unknown-linux-musl.tar.gz|zoxide'
+  'direnv|direnv version|github_latest direnv/direnv|https://github.com/direnv/direnv/releases/download/v$v/direnv.linux-$ARCH_DEB|direnv'
+  'just|just --version|github_latest casey/just|https://github.com/casey/just/releases/download/$v/just-$v-$ARCH_GENERIC-unknown-linux-musl.tar.gz|just'
+  'dust|dust --version|github_latest bootandy/dust|https://github.com/bootandy/dust/releases/download/v$v/dust-v$v-$ARCH_GENERIC-unknown-linux-musl.tar.gz|dust-v$v-$ARCH_GENERIC-unknown-linux-musl/dust'
+  'duf|duf --version|github_latest muesli/duf|https://github.com/muesli/duf/releases/download/v$v/duf_${v}_linux_$ARCH_DEB.deb|'
+  'yazi|yazi --version|github_latest sxyazi/yazi|https://github.com/sxyazi/yazi/releases/download/v$v/yazi-$ARCH_GENERIC-unknown-linux-musl.zip|yazi-$ARCH_GENERIC-unknown-linux-musl/yazi yazi-$ARCH_GENERIC-unknown-linux-musl/ya'
+  'btop|btop --version|github_latest aristocratos/btop|https://github.com/aristocratos/btop/releases/download/v$v/btop-$ARCH_GENERIC-unknown-linux-musl.tar.gz|btop/bin/btop'
+  'jq|jq --version|github_latest jqlang/jq|https://github.com/jqlang/jq/releases/download/jq-$v/jq-linux-$ARCH_DEB|jq'
+  'lazygit|lazygit --version|github_latest jesseduffield/lazygit|https://github.com/jesseduffield/lazygit/releases/download/v$v/lazygit_${v}_Linux_$ARCH_LG.tar.gz|lazygit'
+  'glab|glab --version|glab_latest|https://gitlab.com/gitlab-org/cli/-/releases/v$v/downloads/glab_${v}_linux_$ARCH_DEB.deb|'
+  'ninja|ninja --version|github_latest ninja-build/ninja|https://github.com/ninja-build/ninja/releases/download/v$v/ninja-linux$ARCH_NINJA.zip|ninja'
+  'StyLua|stylua --version|github_latest JohnnyMorganz/StyLua|https://github.com/JohnnyMorganz/StyLua/releases/download/v$v/stylua-linux-$ARCH_GENERIC.zip|stylua'
+)
+
+# Puts release file $1 in place. A .deb goes through dpkg, an archive is
+# unpacked into $2 and its binaries ($3...) installed, and any other file is
+# the binary itself, installed as $3. The installed copy is replaced only once
+# the archive has unpacked.
+release_install() {
+  local file="$1" dir="$2"; shift 2
+  case "$file" in
+    *.deb)    sudo dpkg -i "$file" ;;
+    *.tar.gz) mkdir -p "$dir" && tar -xf "$file" -C "$dir" && (cd "$dir" && sudo install -m 755 "$@" /usr/local/bin/) ;;
+    *.zip)    mkdir -p "$dir" && unzip -qo "$file" -d "$dir" && (cd "$dir" && sudo install -m 755 "$@" /usr/local/bin/) ;;
+    *)        sudo install -m 755 "$file" "/usr/local/bin/$1" ;;
+  esac
 }
 
-install_delta() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "dandavison/delta"
-  if [[ -z "$latest" ]]; then
-    if command_exists delta; then
-      log_skip "delta $(delta --version | awk '{print $2}') (could not check latest)"; return
-    else
-      log_error "delta" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
+# Installs RELEASES tool $1, or moves it to its pin or the latest release.
+install_release() {
+  local row label vcmd lcmd url bins pin v have file
+  for row in "${RELEASES[@]}"; do [[ "${row%%|*}" == "$1" ]] && break; done
+  [[ "${row%%|*}" == "$1" ]] || { log_error "$1" "not in RELEASES"; return; }
+  IFS='|' read -r label vcmd lcmd url bins <<<"$row"
+  local -a vc lc; read -ra vc <<<"$vcmd"; read -ra lc <<<"$lcmd"
+  have=$("${vc[@]}" 2>/dev/null | grep -oP '\d+\.\d+\.\d+' | head -1)
+  pin=$(tool_pin "${label,,}") v=$pin
+  [[ -n "$pin" ]] || run_spin_capture "checking latest version..." v "${lc[@]}"
+  if [[ -z "$v" ]]; then
+    [[ -n "$have" ]] && { log_skip "$label $have (could not check latest)"; return; }
+    log_error "$label" "could not resolve latest version — network down? re-run once it is back"; return
   fi
-  if command_exists delta; then
-    local v; v=$(delta --version | awk '{print $2}')
-    if version_lt "$v" "$latest"; then
-      log_warn "delta $v → upgrading to $latest"
-    else
-      log_skip "delta $v"; return
-    fi
-  fi
-  local deb="/tmp/git-delta_${latest}_${ARCH_DEB}.deb"
-  run_spin "downloading delta $latest..." \
-    curl -fsSL "https://github.com/dandavison/delta/releases/download/${latest}/git-delta_${latest}_${ARCH_DEB}.deb" -o "$deb" \
-    && log_ok "downloaded delta $latest" || { log_error "delta" "download failed"; return; }
-  run_spin "installing delta $latest..." \
-    bash -c "sudo dpkg -i '$deb' && rm '$deb'" \
-    && log_ok "delta $latest installed" \
-    || log_error "delta" "install failed"
+  needs_install "$label" "$have" "$v" "$pin" || return
+  eval "url=\"$url\" bins=\"$bins\""
+  file="$SCRIPT_TMPDIR/${url##*/}"
+  run_spin "downloading $label $v..." curl -fsSL "$url" -o "$file" \
+    && log_ok "downloaded $label $v" || { log_error "$label" "download failed"; return; }
+  # shellcheck disable=SC2086  # bins is a list of paths
+  run_spin "installing $label $v..." release_install "$file" "$SCRIPT_TMPDIR/$label" $bins \
+    && log_ok "$label $v installed" \
+    || log_error "$label" "install failed"
 }
 
-install_fzf() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "junegunn/fzf"
-  if [[ -z "$latest" ]]; then
-    if command_exists fzf; then
-      log_skip "fzf $(fzf --version | awk '{print $1}') (could not check latest)"; return
-    else
-      log_error "fzf" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  local current_path; current_path=$(command -v fzf || true)
-  if [[ "$current_path" == "/usr/local/bin/fzf" ]]; then
-    local v; v=$(fzf --version | awk '{print $1}')
-    if version_lt "$v" "$latest"; then
-      log_warn "fzf $v → upgrading to $latest"
-    else
-      log_skip "fzf $v"; return
-    fi
-  elif [[ -n "$current_path" ]]; then
-    local v; v=$(fzf --version | awk '{print $1}')
-    log_warn "fzf $v at $current_path — installing $latest into /usr/local/bin (will take precedence)"
-  fi
-  local tar="/tmp/fzf_${latest}.tar.gz"
-  run_spin "downloading fzf $latest..." \
-    curl -fsSL "https://github.com/junegunn/fzf/releases/download/v${latest}/fzf-${latest}-linux_${ARCH_FZF}.tar.gz" -o "$tar" \
-    && log_ok "downloaded fzf $latest" || { log_error "fzf" "download failed"; return; }
-  run_spin "installing fzf $latest..." \
-    bash -c "tar -xf '$tar' -C /tmp fzf && sudo mv /tmp/fzf /usr/local/bin/fzf && rm '$tar'" \
-    && log_ok "fzf $latest installed" \
-    || log_error "fzf" "install failed"
-}
-
-# eza isn't in Ubuntu's apt repos until 23.10+ — apt install fails outright on
-# 22.04 ("Unable to locate package"), so install it from its GitHub release
-# like fzf/lazygit above instead.
-install_eza() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "eza-community/eza"
-  if [[ -z "$latest" ]]; then
-    if command_exists eza; then
-      log_skip "eza $(eza --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+') (could not check latest)"; return
-    else
-      log_error "eza" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists eza; then
-    local v; v=$(eza --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+')
-    if version_lt "$v" "$latest"; then
-      log_warn "eza $v → upgrading to $latest"
-    else
-      log_skip "eza $v"; return
-    fi
-  fi
-  local tar="/tmp/eza_${latest}.tar.gz"
-  run_spin "downloading eza $latest..." \
-    curl -fsSL "https://github.com/eza-community/eza/releases/download/v${latest}/eza_${ARCH_EZA}.tar.gz" -o "$tar" \
-    && log_ok "downloaded eza $latest" || { log_error "eza" "download failed"; return; }
-  # Unlike fzf/lazygit's flat archives, eza's tarball stores the binary as
-  # "./eza" — extract the whole (single-file) archive rather than naming a
-  # member, since GNU tar won't match a bare "eza" pattern against "./eza".
-  run_spin "installing eza $latest..." \
-    bash -c "tar -xf '$tar' -C /tmp && sudo mv /tmp/eza /usr/local/bin/eza && rm '$tar'" \
-    && log_ok "eza $latest installed" \
-    || log_error "eza" "install failed"
-}
-
-# ripgrep, fd, zoxide, cmake, btop, ninja and jq below are GitHub-release
-# installs rather than apt packages — same reasoning as eza: Ubuntu's apt
-# versions of these run one to several major versions behind upstream, and
-# installing to /usr/local/bin (which precedes /usr/bin on PATH by default)
-# means they take over cleanly even if an older apt copy is still present.
-
-install_ripgrep() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "BurntSushi/ripgrep"
-  if [[ -z "$latest" ]]; then
-    if command_exists rg; then
-      log_skip "ripgrep $(rg --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+') (could not check latest)"; return
-    else
-      log_error "ripgrep" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists rg; then
-    local v; v=$(rg --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+')
-    if version_lt "$v" "$latest"; then
-      log_warn "ripgrep $v → upgrading to $latest"
-    else
-      log_skip "ripgrep $v"; return
-    fi
-  fi
-  # Release tag has no "v" prefix (unlike bat/delta/fzf), and the tarball
-  # extracts into a versioned subdirectory rather than a flat binary.
-  local dir="ripgrep-${latest}-${ARCH_GENERIC}-unknown-linux-musl"
-  local tar="/tmp/${dir}.tar.gz"
-  run_spin "downloading ripgrep $latest..." \
-    curl -fsSL "https://github.com/BurntSushi/ripgrep/releases/download/${latest}/${dir}.tar.gz" -o "$tar" \
-    && log_ok "downloaded ripgrep $latest" || { log_error "ripgrep" "download failed"; return; }
-  run_spin "installing ripgrep $latest..." \
-    bash -c "tar -xf '$tar' -C /tmp && sudo mv /tmp/${dir}/rg /usr/local/bin/rg && rm -rf '$tar' /tmp/${dir}" \
-    && log_ok "ripgrep $latest installed" \
-    || log_error "ripgrep" "install failed"
-}
-
-install_fd() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "sharkdp/fd"
-  if [[ -z "$latest" ]]; then
-    if command_exists fd; then
-      log_skip "fd $(fd --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+') (could not check latest)"; return
-    else
-      log_error "fd" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists fd; then
-    local v; v=$(fd --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+')
-    if version_lt "$v" "$latest"; then
-      log_warn "fd $v → upgrading to $latest"
-    else
-      log_skip "fd $v"; return
-    fi
-  fi
-  # The release binary is named `fd` directly (unlike apt's fd-find, which
-  # ships it as `fdfind` and needs a symlink) — extracts into a subdirectory.
-  local dir="fd-v${latest}-${ARCH_GENERIC}-unknown-linux-gnu"
-  local tar="/tmp/${dir}.tar.gz"
-  run_spin "downloading fd $latest..." \
-    curl -fsSL "https://github.com/sharkdp/fd/releases/download/v${latest}/${dir}.tar.gz" -o "$tar" \
-    && log_ok "downloaded fd $latest" || { log_error "fd" "download failed"; return; }
-  run_spin "installing fd $latest..." \
-    bash -c "tar -xf '$tar' -C /tmp && sudo mv /tmp/${dir}/fd /usr/local/bin/fd && rm -rf '$tar' /tmp/${dir}" \
-    && log_ok "fd $latest installed" \
-    || log_error "fd" "install failed"
-}
-
-install_zoxide() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "ajeetdsouza/zoxide"
-  if [[ -z "$latest" ]]; then
-    if command_exists zoxide; then
-      log_skip "zoxide $(zoxide --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+') (could not check latest)"; return
-    else
-      log_error "zoxide" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists zoxide; then
-    local v; v=$(zoxide --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+')
-    if version_lt "$v" "$latest"; then
-      log_warn "zoxide $v → upgrading to $latest"
-    else
-      log_skip "zoxide $v"; return
-    fi
-  fi
-  local tar="/tmp/zoxide_${latest}.tar.gz"
-  run_spin "downloading zoxide $latest..." \
-    curl -fsSL "https://github.com/ajeetdsouza/zoxide/releases/download/v${latest}/zoxide-${latest}-${ARCH_GENERIC}-unknown-linux-musl.tar.gz" -o "$tar" \
-    && log_ok "downloaded zoxide $latest" || { log_error "zoxide" "download failed"; return; }
-  run_spin "installing zoxide $latest..." \
-    bash -c "tar -xf '$tar' -C /tmp zoxide && sudo mv /tmp/zoxide /usr/local/bin/zoxide && rm '$tar'" \
-    && log_ok "zoxide $latest installed" \
-    || log_error "zoxide" "install failed"
-}
-
-# direnv publishes a bare binary per architecture, named after Go's GOARCH
-# (amd64/arm64), the same spelling as ARCH_DEB.
-install_direnv() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "direnv/direnv"
-  if [[ -z "$latest" ]]; then
-    if command_exists direnv; then
-      log_skip "direnv $(direnv version 2>/dev/null) (could not check latest)"; return
-    else
-      log_error "direnv" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists direnv; then
-    local v; v=$(direnv version 2>/dev/null)
-    if version_lt "$v" "$latest"; then
-      log_warn "direnv $v → upgrading to $latest"
-    else
-      log_skip "direnv $v"; return
-    fi
-  fi
-  local bin="/tmp/direnv_${latest}"
-  run_spin "downloading direnv $latest..." \
-    curl -fsSL "https://github.com/direnv/direnv/releases/download/v${latest}/direnv.linux-${ARCH_DEB}" -o "$bin" \
-    && log_ok "downloaded direnv $latest" || { log_error "direnv" "download failed"; return; }
-  run_spin "installing direnv $latest..." \
-    bash -c "chmod +x '$bin' && sudo mv '$bin' /usr/local/bin/direnv" \
-    && log_ok "direnv $latest installed" \
-    || log_error "direnv" "install failed"
-}
-
-# dust ships a tarball with one top-level directory that carries the version in
-# its name, so the binary is pulled out by wildcard. The musl build is static, so
-# it runs on any glibc.
-install_dust() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "bootandy/dust"
-  if [[ -z "$latest" ]]; then
-    if command_exists dust; then
-      log_skip "dust $(dust --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+') (could not check latest)"; return
-    else
-      log_error "dust" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists dust; then
-    local v; v=$(dust --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+')
-    if version_lt "$v" "$latest"; then
-      log_warn "dust $v → upgrading to $latest"
-    else
-      log_skip "dust $v"; return
-    fi
-  fi
-  local tar="/tmp/dust_${latest}.tar.gz"
-  run_spin "downloading dust $latest..." \
-    curl -fsSL "https://github.com/bootandy/dust/releases/download/v${latest}/dust-v${latest}-${ARCH_GENERIC}-unknown-linux-musl.tar.gz" -o "$tar" \
-    && log_ok "downloaded dust $latest" || { log_error "dust" "download failed"; return; }
-  run_spin "installing dust $latest..." \
-    bash -c "tar -xf '$tar' -C /tmp --wildcards '*/dust' --strip-components=1 && sudo mv /tmp/dust /usr/local/bin/dust && rm '$tar'" \
-    && log_ok "dust $latest installed" \
-    || log_error "dust" "install failed"
-}
-
-# difftastic (difft) diffs by syntax tree rather than by line, so a moved
-# argument or a re-wrapped expression shows as what changed. delta stays the
-# pager; difftastic is `git dft` (.gitconfig) and a second diff view in lazygit
-# (| switches). The static musl build where there is one (x86_64), else glibc.
-install_difftastic() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "Wilfred/difftastic"
-  if [[ -z "$latest" ]]; then
-    if command_exists difft; then
-      log_skip "difftastic $(difft --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+') (could not check latest)"; return
-    else
-      log_error "difftastic" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists difft; then
-    local v; v=$(difft --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+')
-    if version_lt "$v" "$latest"; then
-      log_warn "difftastic $v → upgrading to $latest"
-    else
-      log_skip "difftastic $v"; return
-    fi
-  fi
-  local tar="$SCRIPT_TMPDIR/difft-${latest}.tar.gz"
-  run_spin "downloading difftastic $latest..." \
-    curl -fsSL "https://github.com/Wilfred/difftastic/releases/download/${latest}/difft-${latest}-${ARCH_DIFFT}.tar.gz" -o "$tar" \
-    && log_ok "downloaded difftastic $latest" || { log_error "difftastic" "download failed"; return; }
-  run_spin "installing difftastic $latest..." \
-    bash -c "tar -xzf '$tar' -C '$SCRIPT_TMPDIR' difft && sudo install -m755 '$SCRIPT_TMPDIR/difft' /usr/local/bin/difft" \
-    && log_ok "difftastic $latest installed" \
-    || log_error "difftastic" "install failed"
-}
-
-# just runs a project's recipes from its justfile (build, flash, test, ...);
-# .zshrc gives it Tab completion of recipe names.
-install_just() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "casey/just"
-  if [[ -z "$latest" ]]; then
-    if command_exists just; then
-      log_skip "just $(just --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+') (could not check latest)"; return
-    else
-      log_error "just" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists just; then
-    local v; v=$(just --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+')
-    if version_lt "$v" "$latest"; then
-      log_warn "just $v → upgrading to $latest"
-    else
-      log_skip "just $v"; return
-    fi
-  fi
-  local tar="$SCRIPT_TMPDIR/just-${latest}.tar.gz"
-  run_spin "downloading just $latest..." \
-    curl -fsSL "https://github.com/casey/just/releases/download/${latest}/just-${latest}-${ARCH_GENERIC}-unknown-linux-musl.tar.gz" -o "$tar" \
-    && log_ok "downloaded just $latest" || { log_error "just" "download failed"; return; }
-  run_spin "installing just $latest..." \
-    bash -c "tar -xzf '$tar' -C '$SCRIPT_TMPDIR' just && sudo install -m755 '$SCRIPT_TMPDIR/just' /usr/local/bin/just" \
-    && log_ok "just $latest installed" \
-    || log_error "just" "install failed"
-}
-
-# duf's release has a .deb per architecture, installed the way bat's is.
-install_duf() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "muesli/duf"
-  if [[ -z "$latest" ]]; then
-    if command_exists duf; then
-      log_skip "duf $(duf --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+' | head -1) (could not check latest)"; return
-    else
-      log_error "duf" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists duf; then
-    local v; v=$(duf --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+' | head -1)
-    if version_lt "$v" "$latest"; then
-      log_warn "duf $v → upgrading to $latest"
-    else
-      log_skip "duf $v"; return
-    fi
-  fi
-  local deb="/tmp/duf_${latest}_${ARCH_DEB}.deb"
-  run_spin "downloading duf $latest..." \
-    curl -fsSL "https://github.com/muesli/duf/releases/download/v${latest}/duf_${latest}_linux_${ARCH_DEB}.deb" -o "$deb" \
-    && log_ok "downloaded duf $latest" || { log_error "duf" "download failed"; return; }
-  run_spin "installing duf $latest..." \
-    bash -c "sudo dpkg -i '$deb' && rm '$deb'" \
-    && log_ok "duf $latest installed" \
-    || log_error "duf" "install failed"
-}
-
-# yazi's zip holds one versionless top-level directory with two binaries: yazi
-# itself and ya, its plugin/flavor manager. Both come out of the static musl
-# build, so they run on any glibc.
-install_yazi() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "sxyazi/yazi"
-  if [[ -z "$latest" ]]; then
-    if command_exists yazi; then
-      log_skip "yazi $(yazi --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+' | head -1) (could not check latest)"; return
-    else
-      log_error "yazi" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists yazi; then
-    local v; v=$(yazi --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+' | head -1)
-    if version_lt "$v" "$latest"; then
-      log_warn "yazi $v → upgrading to $latest"
-    else
-      log_skip "yazi $v"; return
-    fi
-  fi
-  local dir="yazi-${ARCH_GENERIC}-unknown-linux-musl"
-  local zip="$SCRIPT_TMPDIR/$dir.zip"
-  run_spin "downloading yazi $latest..." \
-    curl -fsSL "https://github.com/sxyazi/yazi/releases/download/v${latest}/${dir}.zip" -o "$zip" \
-    && log_ok "downloaded yazi $latest" || { log_error "yazi" "download failed"; return; }
-  run_spin "installing yazi $latest..." \
-    bash -c "unzip -o '$zip' -d '$SCRIPT_TMPDIR' '$dir/yazi' '$dir/ya' && sudo install -m755 '$SCRIPT_TMPDIR/$dir/yazi' '$SCRIPT_TMPDIR/$dir/ya' /usr/local/bin/" \
-    && log_ok "yazi $latest installed" \
-    || log_error "yazi" "install failed"
+# Unpacks release tarball $1 (one top-level directory) into /opt/$2 by way of
+# /opt/$2.new, so the tree in use is replaced only once the new one is whole.
+opt_unpack() {
+  local tarball="$1" dest="/opt/$2"
+  sudo rm -rf "$dest.new" && sudo mkdir -p "$dest.new" \
+    && sudo tar -C "$dest.new" --strip-components=1 -xf "$tarball" \
+    && sudo rm -rf "$dest" && sudo mv "$dest.new" "$dest" \
+    || { sudo rm -rf "$dest.new"; return 1; }
 }
 
 # CMake ships a full tree (bin/ + share/cmake-X.Y/ modules the binary loads
@@ -1118,28 +798,24 @@ install_cmake() {
   fi
   needs_install "CMake" "$have" "$latest" "$pin" || return
   local dir="cmake-${latest}-linux-${ARCH_GENERIC}"
-  local tgz="/tmp/${dir}.tar.gz"
+  local tgz="$SCRIPT_TMPDIR/${dir}.tar.gz"
   local url="https://github.com/Kitware/CMake/releases/download/v${latest}/${dir}.tar.gz"
   run_spin_download "downloading CMake $latest" "$url" "$tgz" \
     && log_ok "downloaded CMake $latest ($(human_bytes "$(stat -c %s "$tgz" 2>/dev/null || echo 0)"))" \
     || { log_error "CMake" "download failed"; return; }
-  # Remove any previously installed version, not just this exact one — the
-  # directory name bakes in the version, so past upgrades would otherwise
-  # accumulate as orphaned ~50-100MB trees under /opt forever.
   # /opt/cmake is a stable, version-agnostic alias for the versioned tree, and
   # the /usr/local/bin entry points go through it rather than at the versioned
   # path directly. That way an upgrade only has to repoint this one symlink —
   # the entry points never need touching and can never be left dangling at a
   # tree that a later run deleted.
-  run_spin "installing CMake $latest..." \
-    bash -c "sudo rm -rf /opt/cmake-*-linux-* && sudo tar -C /opt -xf '$tgz' \
-      && sudo ln -sfn /opt/${dir} /opt/cmake \
-      && sudo ln -sf /opt/cmake/bin/cmake /usr/local/bin/cmake \
-      && sudo ln -sf /opt/cmake/bin/ctest /usr/local/bin/ctest \
-      && sudo ln -sf /opt/cmake/bin/cpack /usr/local/bin/cpack \
-      && rm '$tgz'" \
+  run_spin "installing CMake $latest..." opt_unpack "$tgz" "$dir" \
+    && sudo ln -sfn "/opt/$dir" /opt/cmake \
+    && sudo ln -sf /opt/cmake/bin/cmake /opt/cmake/bin/ctest /opt/cmake/bin/cpack /usr/local/bin/ \
     && log_ok "CMake $latest installed" \
-    || log_error "CMake" "install failed"
+    || { log_error "CMake" "install failed"; return; }
+  # Older versions go once nothing points at them, or they'd pile up under /opt.
+  local d
+  for d in /opt/cmake-*-linux-*; do [[ "$d" == "/opt/$dir" ]] || sudo rm -rf "$d"; done
 }
 
 # Points /usr/local/bin/arm-none-eabi-* at whatever /opt/arm-gcc currently is.
@@ -1183,16 +859,13 @@ install_arm_gcc() {
     return
   fi
   local name="arm-gnu-toolchain-${latest}-${ARCH_GENERIC}-arm-none-eabi"
-  local txz="/tmp/${name}.tar.xz"
+  local txz="$SCRIPT_TMPDIR/${name}.tar.xz"
   # Size comes from the response rather than a hardcoded "~150MB" that was
   # already stale — the 15.3 tarball is roughly twice that.
   local url="https://gitlab.arm.com/api/v4/projects/tooling%2Fgnu-toolchains-for-arm/packages/generic/gnu-toolchain/${latest}/${name}.tar.xz"
   run_spin_download "downloading ARM GNU Toolchain $latest" "$url" "$txz" \
     && log_ok "downloaded ARM GNU Toolchain $latest ($(human_bytes "$(stat -c %s "$txz" 2>/dev/null || echo 0)"))" \
     || { log_error "ARM GNU Toolchain" "download failed"; return; }
-  # Same accumulation risk as CMake — the directory name bakes in the
-  # version, so clear any prior install before extracting the new one.
-  #
   # Every arm-none-eabi-* entry point is symlinked into /usr/local/bin rather
   # than relying on a PATH prepend in .zshrc. .zshrc only runs for interactive
   # shells, so a PATH entry is invisible to cron, systemd, CI, `bash -c`, and
@@ -1202,13 +875,14 @@ install_arm_gcc() {
   # apt's copy was gone. All 35 binaries are arm-none-eabi-prefixed, so there
   # is nothing in /usr/local/bin they can collide with. Symlinks go through
   # the stable /opt/arm-gcc alias, so upgrades don't need to touch them.
-  run_spin "installing ARM GNU Toolchain $latest..." \
-    bash -c "sudo rm -rf /opt/arm-gnu-toolchain-*-arm-none-eabi && sudo tar -C /opt -xJf '$txz' \
-      && sudo ln -sfn /opt/${name} /opt/arm-gcc \
-      && rm '$txz'" \
+  run_spin "installing ARM GNU Toolchain $latest..." opt_unpack "$txz" "$name" \
+    && sudo ln -sfn "/opt/$name" /opt/arm-gcc \
     && arm_gcc_link_tools \
     && log_ok "ARM GNU Toolchain $latest installed ($(ls /opt/arm-gcc/bin/arm-none-eabi-* 2>/dev/null | wc -l) tools linked)" \
-    || log_error "ARM GNU Toolchain" "install failed"
+    || { log_error "ARM GNU Toolchain" "install failed"; return; }
+  # Older versions go once nothing points at them, as CMake's do.
+  local d
+  for d in /opt/arm-gnu-toolchain-*-arm-none-eabi*; do [[ "$d" == "/opt/$name" ]] || sudo rm -rf "$d"; done
 }
 
 # ── LLVM version pinning ───────────────────────────────────────────────────────
@@ -1656,56 +1330,6 @@ llvm_report_prune() {
     && log_ok "reclaimed $(human_bytes "$freed") from inactive LLVM trees"
 }
 
-# btop's tarball ships extras (themes, desktop file, install/uninstall
-# scripts) alongside bin/btop — only the binary is needed here; it falls back
-# to its built-in default theme without the themes directory.
-install_btop() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "aristocratos/btop"
-  if [[ -z "$latest" ]]; then
-    if command_exists btop; then
-      log_skip "btop $(btop --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+') (could not check latest)"; return
-    else
-      log_error "btop" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists btop; then
-    local v; v=$(btop --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+')
-    if version_lt "$v" "$latest"; then
-      log_warn "btop $v → upgrading to $latest"
-    else
-      log_skip "btop $v"; return
-    fi
-  fi
-  local tar="/tmp/btop_${latest}.tar.gz"
-  run_spin "downloading btop $latest..." \
-    curl -fsSL "https://github.com/aristocratos/btop/releases/download/v${latest}/btop-${ARCH_GENERIC}-unknown-linux-musl.tar.gz" -o "$tar" \
-    && log_ok "downloaded btop $latest" || { log_error "btop" "download failed"; return; }
-  run_spin "installing btop $latest..." \
-    bash -c "tar -xf '$tar' -C /tmp && sudo mv /tmp/btop/bin/btop /usr/local/bin/btop && rm -rf '$tar' /tmp/btop" \
-    && log_ok "btop $latest installed" \
-    || log_error "btop" "install failed"
-}
-
-install_ninja() {
-  local pin latest have
-  pin=$(tool_pin ninja) latest=$pin have=$(tool_installed_version ninja)
-  [[ -n "$pin" ]] || run_spin_capture "checking latest version..." latest github_latest "ninja-build/ninja"
-  if [[ -z "$latest" ]]; then
-    [[ -n "$have" ]] && { log_skip "ninja $have (could not check latest)"; return; }
-    log_error "ninja" "could not resolve latest version — network down? re-run once it is back"; return
-  fi
-  needs_install "ninja" "$have" "$latest" "$pin" || return
-  local zip="/tmp/ninja_${latest}.zip"
-  run_spin "downloading ninja $latest..." \
-    curl -fsSL "https://github.com/ninja-build/ninja/releases/download/v${latest}/ninja-linux${ARCH_NINJA}.zip" -o "$zip" \
-    && log_ok "downloaded ninja $latest" || { log_error "ninja" "download failed"; return; }
-  run_spin "installing ninja $latest..." \
-    bash -c "unzip -o '$zip' -d /tmp ninja && sudo mv /tmp/ninja /usr/local/bin/ninja && rm '$zip'" \
-    && log_ok "ninja $latest installed" \
-    || log_error "ninja" "install failed"
-}
-
 # The Bitwarden CLI, for .local/bin/git-credential-bw. It lives in the
 # monorepo bitwarden/clients next to the web and desktop apps, so GitHub's
 # "latest release" is whichever of them shipped last — the CLI is found by its
@@ -1750,36 +1374,6 @@ install_bw() {
     || log_error "bw" "install failed"
 }
 
-# jq's release tag is "jq-X.Y.Z" rather than the "vX.Y.Z" every other tool
-# here uses, and ships a raw binary asset with no archive to extract.
-install_jq() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "jqlang/jq"
-  if [[ -z "$latest" ]]; then
-    if command_exists jq; then
-      log_skip "jq $(jq --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+') (could not check latest)"; return
-    else
-      log_error "jq" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists jq; then
-    local v; v=$(jq --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+')
-    if version_lt "$v" "$latest"; then
-      log_warn "jq $v → upgrading to $latest"
-    else
-      log_skip "jq $v"; return
-    fi
-  fi
-  local bin="/tmp/jq_${latest}"
-  run_spin "downloading jq $latest..." \
-    curl -fsSL "https://github.com/jqlang/jq/releases/download/jq-${latest}/jq-linux-${ARCH_DEB}" -o "$bin" \
-    && log_ok "downloaded jq $latest" || { log_error "jq" "download failed"; return; }
-  run_spin "installing jq $latest..." \
-    bash -c "chmod +x '$bin' && sudo mv '$bin' /usr/local/bin/jq" \
-    && log_ok "jq $latest installed" \
-    || log_error "jq" "install failed"
-}
-
 install_fonts() {
   local font_dir="$HOME/.local/share/fonts"
   mkdir -p "$font_dir"
@@ -1788,7 +1382,7 @@ install_fonts() {
   if fc-list | grep -q "FiraCode Nerd Font"; then
     log_skip "FiraCode Nerd Font (already available)"
   else
-    local fira_zip="/tmp/FiraCode.zip"
+    local fira_zip="$SCRIPT_TMPDIR/FiraCode.zip"
     run_spin "downloading FiraCode Nerd Font..." \
       curl -fsSL "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/FiraCode.zip" -o "$fira_zip" \
       && log_ok "downloaded FiraCode Nerd Font" || { log_error "FiraCode Nerd Font" "download failed"; return; }
@@ -1876,64 +1470,6 @@ install_kitty_app() {
 
   local kitty_bin="$HOME/.local/kitty.app/bin"
   [[ ":$PATH:" != *":$kitty_bin:"* ]] && export PATH="$kitty_bin:$PATH"
-}
-
-install_lazygit() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "jesseduffield/lazygit"
-  if [[ -z "$latest" ]]; then
-    if command_exists lazygit; then
-      log_skip "lazygit $(lazygit --version | grep -oP ', version=\K[^,]+') (could not check latest)"; return
-    else
-      log_error "lazygit" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists lazygit; then
-    local v; v=$(lazygit --version | grep -oP ', version=\K[^,]+')
-    if version_lt "$v" "$latest"; then
-      log_warn "lazygit $v → upgrading to $latest"
-    else
-      log_skip "lazygit $v"; return
-    fi
-  fi
-  local tar="/tmp/lazygit_${latest}.tar.gz"
-  run_spin "downloading lazygit $latest..." \
-    curl -fsSL "https://github.com/jesseduffield/lazygit/releases/download/v${latest}/lazygit_${latest}_Linux_${ARCH_LG}.tar.gz" -o "$tar" \
-    && log_ok "downloaded lazygit $latest" || { log_error "lazygit" "download failed"; return; }
-  run_spin "installing lazygit $latest..." \
-    bash -c "tar -xf '$tar' -C /tmp lazygit && sudo mv /tmp/lazygit /usr/local/bin/lazygit && rm '$tar'" \
-    && log_ok "lazygit $latest installed" \
-    || log_error "lazygit" "install failed"
-}
-
-# GitLab CLI. Ubuntu's apt glab trails upstream by dozens of releases; the
-# upstream .deb has the same package name, so dpkg upgrades it in place.
-install_glab() {
-  local latest
-  run_spin_capture "checking latest version..." latest glab_latest
-  if [[ -z "$latest" ]]; then
-    if command_exists glab; then
-      log_skip "glab $(glab --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+' | head -1) (could not check latest)"; return
-    else
-      log_error "glab" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists glab; then
-    local v; v=$(glab --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+' | head -1)
-    if version_lt "$v" "$latest"; then
-      log_warn "glab $v → upgrading to $latest"
-    else
-      log_skip "glab $v"; return
-    fi
-  fi
-  local deb="/tmp/glab_${latest}_${ARCH_DEB}.deb"
-  run_spin "downloading glab $latest..." \
-    curl -fsSL "https://gitlab.com/gitlab-org/cli/-/releases/v${latest}/downloads/glab_${latest}_linux_${ARCH_DEB}.deb" -o "$deb" \
-    && log_ok "downloaded glab $latest" || { log_error "glab" "download failed"; return; }
-  run_spin "installing glab $latest..." \
-    bash -c "sudo dpkg -i '$deb' && rm '$deb'" \
-    && log_ok "glab $latest installed" \
-    || log_error "glab" "install failed"
 }
 
 # GitHub CLI, installed alongside glab so either forge works out of the box;
@@ -2101,8 +1637,8 @@ install_neovim() {
   run_spin "downloading Neovim $want..." \
     curl -fsSL "https://github.com/neovim/neovim/releases/download/${want}/nvim-linux-${ARCH_NVIM}.tar.gz" -o "$tgz" \
     && log_ok "downloaded Neovim $want" || { log_error "Neovim" "download failed"; return; }
-  run_spin "installing Neovim..." \
-    bash -c "sudo rm -rf /opt/nvim-linux-${ARCH_NVIM} && sudo tar -C /opt -xf '$tgz' && sudo ln -sf /opt/nvim-linux-${ARCH_NVIM}/bin/nvim /usr/local/bin/nvim" \
+  run_spin "installing Neovim..." opt_unpack "$tgz" "nvim-linux-${ARCH_NVIM}" \
+    && sudo ln -sf "/opt/nvim-linux-${ARCH_NVIM}/bin/nvim" /usr/local/bin/nvim \
     && log_ok "Neovim $want" || log_error "Neovim" "install failed"
 }
 
@@ -2238,34 +1774,6 @@ install_uv_tool() {
   fi
 }
 
-install_stylua() {
-  local latest
-  run_spin_capture "checking latest version..." latest github_latest "JohnnyMorganz/StyLua"
-  if [[ -z "$latest" ]]; then
-    if command_exists stylua; then
-      log_skip "StyLua $(stylua --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+') (could not check latest)"; return
-    else
-      log_error "StyLua" "could not resolve latest version — network down? re-run once it is back"; return
-    fi
-  fi
-  if command_exists stylua; then
-    local v; v=$(stylua --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+')
-    if version_lt "$v" "$latest"; then
-      log_warn "StyLua $v → upgrading to $latest"
-    else
-      log_skip "StyLua $v"; return
-    fi
-  fi
-  local zip="/tmp/stylua_${latest}.zip"
-  run_spin "downloading StyLua $latest..." \
-    curl -fsSL "https://github.com/JohnnyMorganz/StyLua/releases/download/v${latest}/stylua-linux-${ARCH_GENERIC}.zip" -o "$zip" \
-    && log_ok "downloaded StyLua $latest" || { log_error "StyLua" "download failed"; return; }
-  run_spin "installing StyLua $latest..." \
-    bash -c "unzip -o '$zip' -d /tmp stylua && sudo mv /tmp/stylua /usr/local/bin/stylua && rm '$zip'" \
-    && log_ok "StyLua $latest installed" \
-    || log_error "StyLua" "install failed"
-}
-
 # The Lua language server behind Neovim's lua_ls, which Mason used to install.
 # The release is a whole tree: the binary finds main.lua and its meta files
 # beside itself and writes its logs there, so it lives in ~/.local/share,
@@ -2346,14 +1854,13 @@ install_vscode() {
     log_skip "Visual Studio Code $v"; return
   fi
   wget -qO- https://packages.microsoft.com/keys/microsoft.asc \
-    | gpg --dearmor > /tmp/microsoft.gpg
-  sudo install -D -o root -g root -m 644 /tmp/microsoft.gpg \
+    | gpg --dearmor > "$SCRIPT_TMPDIR/microsoft.gpg"
+  sudo install -D -o root -g root -m 644 "$SCRIPT_TMPDIR/microsoft.gpg" \
     /etc/apt/keyrings/packages.microsoft.gpg
   echo "deb [arch=${ARCH_DEB} signed-by=/etc/apt/keyrings/packages.microsoft.gpg] https://packages.microsoft.com/repos/code stable main" \
     | sudo tee /etc/apt/sources.list.d/vscode.list &>/dev/null
   apt_get update -qq
   run_spin "installing Visual Studio Code..." apt_get install -y code \
-    && rm /tmp/microsoft.gpg \
     && log_ok "Visual Studio Code" \
     || log_error "Visual Studio Code" "install failed"
 }
@@ -4730,23 +4237,10 @@ cmd_setup() {
   # builds with cargo on old glibc), Oh My Zsh before the symlinks (it deletes
   # the default ~/.zshrc), and everything after apt (curl, unzip).
   section "Command-line tools"
-  install_bat
-  install_delta
-  install_difftastic
-  install_fzf
-  install_eza
-  install_ripgrep
-  install_fd
-  install_zoxide
-  install_direnv
-  install_just
-  install_dust
-  install_duf
-  install_yazi
-  install_btop
-  install_jq
-  install_lazygit
-  install_glab
+  local tool
+  for tool in bat delta difftastic fzf eza ripgrep fd zoxide direnv just dust duf yazi btop jq lazygit glab; do
+    install_release "$tool"
+  done
   install_gh
   install_bw
 
@@ -4755,7 +4249,7 @@ cmd_setup() {
 
   section "Build toolchain"
   install_cmake
-  install_ninja
+  install_release ninja
   install_uv_tool meson "Meson"
   install_arm_gcc
   install_llvm_clang_tools
@@ -4768,7 +4262,7 @@ cmd_setup() {
   install_uv_tool ruff "Ruff"
   install_uv_tool basedpyright "basedpyright"
   install_uv_tool shellcheck-py "shellcheck"
-  install_stylua
+  install_release StyLua
   install_lua_language_server
   remove_mason
 

@@ -79,6 +79,8 @@ At the end of `--setup` you are asked for your git name and email, which go into
 | [jq](https://github.com/jqlang/jq) | latest | Command-line JSON processor, required by Claude Code status line (GitHub release) |
 | [Bitwarden CLI](https://bitwarden.com/help/cli/) | latest | `bw`, backs the git credential helper for HTTPS remotes — see [Bitwarden for git credentials](git.md#bitwarden-for-git-credentials) (GitHub release `cli-v*`, native zip — no Node needed) |
 
+All of these but gh and the Bitwarden CLI can be pinned in `versions` under their name in lowercase (`ripgrep=15.1.0`), and so can Ninja and StyLua below, as [Pinned tool versions](toolchain.md#pinned-tool-versions) describes.
+
 **Build toolchain**
 
 | Tool | Version | Description |
