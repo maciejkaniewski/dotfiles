@@ -1,0 +1,68 @@
+# GRUB boot menu, Dracula. Written by grub/generate.py — change that and re-run
+# it rather than editing this file. Icons: catppuccin/grub (MIT, grub/icons/LICENSE).
+
+title-text: ""
+desktop-image: "background.png"
+desktop-image-scale-method: "stretch"
+desktop-color: "#282a36"
+# GRUB's text console — shown while it loads Linux after a pick, and for the
+# "c" console — covers the whole screen with no frame, over the background.
+# Framed, it showed as a large empty panel during every boot (quiet boot
+# prints nothing into it).
+terminal-font: "Unifont Regular 16"
+terminal-left: "0"
+terminal-top: "0"
+terminal-width: "100%"
+terminal-height: "100%"
+terminal-border: "0"
+
+# Wider than the bar by the item padding on each side, so the rail lines up
+# with the bar's left end.
++ boot_menu {
+  left = 50%-306
+  top = 50%-150
+  width = 612
+  height = 234
+  item_font = "Terminus Regular 20"
+  selected_item_font = "Terminus Regular 20"
+  item_color = "#6272a4"
+  selected_item_color = "#bd93f9"
+  selected_item_pixmap_style = "select_*.png"
+  icon_width = 28
+  icon_height = 28
+  item_icon_space = 16
+  item_height = 44
+  item_padding = 20
+  item_spacing = 6
+  scrollbar = true
+  scrollbar_width = 4
+  scrollbar_thumb = "scroll_thumb_*.png"
+}
+
++ progress_bar {
+  id = "__timeout__"
+  left = 50%-286
+  top = 50%+86
+  width = 572
+  height = 28
+  bar_style = "progress_bar_*.png"
+  highlight_style = "progress_highlight_*.png"
+  show_text = false
+}
+
++ label {
+  id = "__timeout__"
+  left = 50%-286
+  top = 50%+118
+  width = 572
+  align = "center"
+  text = "Booting in %d s"
+  font = "Terminus Regular 16"
+  color = "#6272a4"
+}
+
++ image {
+  left = 50%-198
+  top = 100%-100
+  file = "hints.png"
+}

@@ -24,7 +24,8 @@ FIVE_H_RESET=${F[7]}
 SEVEN_D=${F[8]}
 
 NOW=$(date +%s)
-CACHE_FILE="/tmp/statusline-git-cache-$SESSION_ID"
+# The runtime dir is cleared at logout, so one cache file per session doesn't pile up.
+CACHE_FILE="${XDG_RUNTIME_DIR:-/tmp}/statusline-git-cache-$SESSION_ID"
 CACHE_MAX_AGE=5  # seconds
 
 cache_is_stale() {
@@ -53,7 +54,8 @@ if cache_is_stale; then
             "u "*) MODIFIED=$((MODIFIED + 1)) ;;
             "? "*) UNTRACKED=$((UNTRACKED + 1)) ;;
         esac
-    done < <(git status --porcelain=v2 --branch 2>/dev/null)
+    # -C: the session's directory follows cd, this script's cwd doesn't.
+    done < <(git -C "$DIR" status --porcelain=v2 --branch 2>/dev/null)
     echo "$BRANCH|$STAGED|$MODIFIED|$UNTRACKED|$AHEAD|$BEHIND" > "$CACHE_FILE"
 fi
 
@@ -96,11 +98,14 @@ usage_color() {
     else printf '%s' "$GREEN"; fi
 }
 
-# Context %: sky < 70%, yellow < 90%, red >= 90% (approaching auto-compact)
+# Context %: sky below CTX_HINT, then yellow with a hint to compact or hand over,
+# red from 70%. A long context costs more and recalls worse well before auto-compact.
+CTX_HINT=40
 CTX_COLOR=$SKY
-if [ "$CTX_RAW" -ge 90 ]; then CTX_COLOR=$RED
-elif [ "$CTX_RAW" -ge 70 ]; then CTX_COLOR=$YELLOW
+if [ "$CTX_RAW" -ge 70 ]; then CTX_COLOR=$RED
+elif [ "$CTX_RAW" -ge "$CTX_HINT" ]; then CTX_COLOR=$YELLOW
 fi
+[ "$CTX_RAW" -ge "$CTX_HINT" ] && CTX_PCT="$CTX_PCT ${SEP}(/compact or /handover)${R}"
 
 USAGE=""
 if [ "$FIVE_H" -ge 0 ]; then
@@ -128,9 +133,9 @@ AB_SEG=""
 [ -n "$AB_SEG" ] && AB_SEG=" ${BLUE}${AB_SEG}${R}"
 
 if [ -n "$BRANCH" ]; then
-    printf "${SEP}[${MAUVE}%s${SEP}]${R} 📁 ${BLUE}%s${R}${S}🌿 ${GREEN}%s${R}%b ${YELLOW}+%s${R} ${PEACH}~%s${R}%b${S}${CTX_COLOR}%s${R}${S}${PEACH}%s${R}%b\n" \
+    printf "${SEP}[${MAUVE}%s${SEP}]${R} 📁 ${BLUE}%s${R}${S}🌿 ${GREEN}%s${R}%b ${YELLOW}+%s${R} ${PEACH}~%s${R}%b${S}${CTX_COLOR}%b${R}${S}${PEACH}%s${R}%b\n" \
         "$MODEL" "${DIR##*/}" "$BRANCH" "$AB_SEG" "$STAGED" "$MODIFIED" "$UNTRACKED_SEG" "$CTX_PCT" "$COST" "$USAGE"
 else
-    printf "${SEP}[${MAUVE}%s${SEP}]${R} 📁 ${BLUE}%s${R}${S}${CTX_COLOR}%s${R}${S}${PEACH}%s${R}%b\n" \
+    printf "${SEP}[${MAUVE}%s${SEP}]${R} 📁 ${BLUE}%s${R}${S}${CTX_COLOR}%b${R}${S}${PEACH}%s${R}%b\n" \
         "$MODEL" "${DIR##*/}" "$CTX_PCT" "$COST" "$USAGE"
 fi

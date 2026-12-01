@@ -1,0 +1,35 @@
+// Waybar: rounded islands along the top of each screen. One screen gets the
+// main bar (workspaces, what's playing, clock, system readouts, tray,
+// controls), the others a slim one with their workspaces as dots and the clock. .local/bin/waybar-launch
+// starts Waybar with $WAYBAR_MAIN set to the main screen; Super+Shift+B makes
+// the focused screen the main one, and undocked, the laptop's screen takes
+// over. Super+B hides and shows the bars. Under niri, kitty's tab bar leaves
+// the system readouts to Waybar and keeps only the window's host and IP.
+//
+// The bottom layer zooms out with the workspaces in niri's overview (Super+O)
+// instead of staying full size on top of it; tiled windows still leave its
+// space free, and fullscreen ones cover it. Modules: modules.jsonc.
+[
+    {
+        "name": "main",
+        "output": "$WAYBAR_MAIN",
+        "include": ["~/.config/waybar/modules.jsonc"],
+        "modules-left": ["niri/workspaces", "mpris"],
+        "modules-center": ["custom/cast", "privacy", "custom/clock"],
+        "modules-right": ["group/system", "tray", "group/connect", "group/screen", "group/sound", "group/power"]
+    },
+    {
+        "name": "side",
+        "output": ["!$WAYBAR_MAIN", "*"],
+        "include": ["~/.config/waybar/modules.jsonc"],
+        "modules-left": ["niri/workspaces"],
+        "modules-center": ["custom/cast", "privacy", "custom/clock"],
+        "modules-right": [],
+        // Plain dots here instead of app icons, so the side screens stay calm;
+        // the screen you're on still shows its workspace in the accent colour.
+        "niri/workspaces": {
+            "format": "{icon}",
+            "format-icons": { "active": "󰝥", "default": "󰝦" }
+        }
+    }
+]

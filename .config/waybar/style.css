@@ -1,0 +1,153 @@
+/* Waybar's look: a rounded translucent bar with lighter islands on it. The colours are
+   defined in theme.css, which the theme picker links to one of the
+   {variant}.css files beside this one. */
+@import "theme.css";
+
+* {
+    font-family: "FiraCode Nerd Font";
+    font-size: 13px;
+    font-weight: bold;
+    min-height: 0;
+    border: none;
+    border-radius: 0;
+}
+
+window#waybar {
+    background: alpha(@bg, 0.72);
+    border: 1px solid alpha(@accent, 0.2);
+    border-radius: 14px;
+    color: @fg;
+}
+
+.modules-left  { margin-left: 4px; }
+.modules-right { margin-right: 4px; }
+/* The same gap as between islands ("spacing" in modules.jsonc), so on a narrow
+   screen the clock can't run into the readouts beside it. */
+.modules-center { margin: 0 6px; }
+
+/* A shade short of solid on purpose: GTK 3 tells the compositor a solid
+   tooltip is opaque edge to edge, rounded corners included (the corner radius
+   it would cut out comes from a frame that "*" squares off), so niri drew the
+   corners black. Anything less than solid, and niri blends them. */
+tooltip {
+    background: alpha(@bg, 0.97);
+    border: 2px solid @accent;
+    border-radius: 10px;
+}
+
+/* The islands: workspaces, what's playing, clock, and the groups on the right:
+   system readouts, apps' tray icons, then the controls by kind. */
+#workspaces,
+#mpris,
+#custom-clock,
+#system,
+#tray,
+#connect,
+#screen,
+#sound,
+#power {
+    background: alpha(@surface, 0.6);
+    border-radius: 10px;
+    margin: 4px 0;
+    padding: 0 6px;
+}
+
+#workspaces button {
+    padding: 0 9px;
+    margin: 3px 1px;
+    border-radius: 8px;
+    color: @overlay;
+    background: transparent;
+}
+#workspaces button:hover {
+    background: @surface;
+    color: @fg;
+}
+/* active: the workspace each screen is showing; focused: the one you're on.
+   Only the screen with focus gets the bright pill, so you can tell which it
+   is even with no window open there. */
+#workspaces button.active {
+    color: @fg;
+    background: alpha(@accent, 0.18);
+}
+#workspaces button.focused {
+    color: @bg;
+    background: @accent;
+}
+#workspaces button.urgent {
+    color: @bg;
+    background: @temp;
+}
+
+/* The side screens' bars: one dot per workspace. */
+window#waybar.side #workspaces button {
+    padding: 0 6px;
+}
+
+#mpris {
+    padding: 0 14px;
+    color: @bat;
+}
+#mpris.paused { color: @overlay; }
+
+#custom-clock {
+    padding: 0 16px;
+    color: @fg;
+}
+
+/* Sharing or recording the screen, or a mic in use: red islands by the clock.
+   Waybar shows each module before its first update: the cast island only
+   when waybar-cast says so (.active), and the privacy module fades in after
+   half a second, or its mic flashes up whenever the bar starts (Super+B). */
+#custom-cast.active,
+#privacy {
+    background: @temp;
+    color: @bg;
+    border-radius: 10px;
+    margin: 4px 0;
+    padding: 0 12px;
+}
+#privacy {
+    animation: appear 0.2s ease-in 0.5s backwards;
+}
+@keyframes appear {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+
+#cpu, #memory, #custom-io, #custom-thermal, #custom-serial,
+#tray, #network, #idle_inhibitor, #custom-night-light, #bluetooth, #pulseaudio, #power-profiles-daemon, #battery, #custom-power {
+    padding: 0 8px;
+}
+
+#cpu                     { color: @cpu; }
+#memory                  { color: @mem; }
+#custom-io               { color: @net; }
+#custom-thermal          { color: @temp; }
+#custom-serial           { color: @date; }
+
+#idle_inhibitor           { color: @overlay; }
+#idle_inhibitor.activated { color: @date; }
+#custom-night-light       { color: @overlay; }
+#custom-night-light.warm  { color: @date; }
+#network                  { color: @time; }
+#network.disconnected     { color: @overlay; }
+#bluetooth                { color: @time; }
+#bluetooth.off,
+#bluetooth.disabled       { color: @overlay; }
+#pulseaudio               { color: @time; }
+#pulseaudio.muted         { color: @overlay; }
+/* The mic module is a pulseaudio one too, so it gets .muted with the sound. */
+#pulseaudio.mic,
+#pulseaudio.mic.muted     { color: @time; }
+#pulseaudio.mic.source-muted { color: @temp; }
+#power-profiles-daemon             { color: @time; }
+#power-profiles-daemon.performance { color: @cpu; }
+#power-profiles-daemon.power-saver { color: @bat; }
+#battery                  { color: @bat; }
+#battery.warning:not(.charging)  { color: @date; }
+#battery.critical:not(.charging) { color: @bg; background: @temp; border-radius: 8px; }
+#battery.time,
+#battery.time.warning,
+#battery.time.critical    { color: alpha(@fg, 0.75); background: transparent; padding-left: 0; }
+#custom-power             { color: @temp; padding-right: 10px; }

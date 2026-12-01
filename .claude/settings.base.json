@@ -1,7 +1,6 @@
 {
   "env": {
     "ENABLE_LSP_TOOL": "1",
-    "CLAUDE_CODE_NO_FLICKER": "0",
     "CLAUDE_CODE_FORCE_SYNC_OUTPUT": "1"
   },
   "hooks": {
@@ -17,6 +16,18 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.claude/handover-notice.sh\"",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   },
   "statusLine": {
@@ -26,14 +37,58 @@
   },
   "enabledPlugins": {
     "clangd-lsp@claude-plugins-official": true,
-    "rust-analyzer-lsp@claude-plugins-official": true
+    "rust-analyzer-lsp@claude-plugins-official": true,
+    "lua-lsp@claude-plugins-official": true
   },
-  "extraKnownMarketplaces": {
-    "addy-agent-skills": {
-      "source": {
-        "source": "github",
-        "repo": "addyosmani/agent-skills"
-      }
-    }
+  "permissions": {
+    "allow": [
+      "Skill(update-config)"
+    ],
+    "deny": [
+      "Bash(git add -A*)",
+      "Bash(git add --all*)",
+      "Bash(git add .)",
+      "Bash(git add . *)",
+      "Bash(git commit -a*)",
+      "Bash(git -C * add -A*)",
+      "Bash(git -C * add --all*)",
+      "Bash(git -C * add .)",
+      "Bash(git -C * add . *)",
+      "Bash(git -C * commit -a*)",
+      "Bash(git push --force)",
+      "Bash(git push --force *)",
+      "Bash(git push -f)",
+      "Bash(git push -f *)",
+      "Bash(git push * --force)",
+      "Bash(git push * --force *)",
+      "Bash(git push * -f)",
+      "Bash(git push * -f *)",
+      "Bash(git -C * push --force)",
+      "Bash(git -C * push --force *)",
+      "Bash(git -C * push -f)",
+      "Bash(git -C * push -f *)",
+      "Bash(git -C * push * --force)",
+      "Bash(git -C * push * --force *)",
+      "Bash(git -C * push * -f)",
+      "Bash(git -C * push * -f *)",
+      "Bash(git commit --all*)",
+      "Bash(git -C * commit --all*)",
+      "Bash(git push * +*)",
+      "Bash(git -C * push * +*)",
+      "Bash(gh pr merge *)"
+    ],
+    "ask": [
+      "Bash(git merge *)",
+      "Bash(git -C * merge *)",
+      "Bash(*st-flash *)",
+      "Bash(*STM32_Programmer_CLI*)",
+      "Bash(git push*--force-with-lease*)",
+      "Bash(git -C * push*--force-with-lease*)",
+      "Bash(git push*--delete*)",
+      "Bash(git -C * push*--delete*)",
+      "Bash(git push*--tags*)",
+      "Bash(git -C * push*--tags*)",
+      "Bash(gh pr create *)"
+    ]
   }
 }

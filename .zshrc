@@ -20,6 +20,8 @@ ZSH_THEME="powerlevel10k/powerlevel10k"
 # earlier so the highlighter can wrap them. fzf-tab has to load after compinit
 # (Oh My Zsh runs it before any plugin) but before those two widget wrappers.
 plugins=(git zsh-bat fzf fzf-tab zsh-autosuggestions zsh-syntax-highlighting)
+# Claude Code's shells (CLAUDECODE=1) take cat's own flags, which bat rejects.
+[[ -n $CLAUDECODE ]] && plugins=(${plugins:#zsh-bat})
 
 # Catppuccin's zsh-syntax-highlighting colors must be sourced BEFORE the
 # plugin activates (set by install.sh; per the upstream port's own README).
@@ -186,6 +188,16 @@ gweb() {
   esac
   print -r -- "$url"
   xdg-open "$url" &>/dev/null &!
+  # A browser that is already running opens the tab in its last-used window
+  # without asking niri for focus, so the page loads out of sight. Focus that
+  # window ourselves. A browser that wasn't running opens a new window, which
+  # niri focuses anyway.
+  if [[ -n $NIRI_SOCKET ]] && (( $+commands[jq] )); then
+    local app=${$(xdg-settings get default-web-browser 2>/dev/null)%.desktop} id
+    id=$(niri msg -j windows | jq --arg app "$app" '[.[] | select(.app_id == $app)]
+      | max_by((.focus_timestamp.secs // 0) * 1e9 + (.focus_timestamp.nanos // 0)) | .id // empty')
+    [[ -n $id ]] && niri msg action focus-window --id $id >/dev/null
+  fi
 }
 _gweb_widget() { zle -I; gweb }
 zle -N _gweb_widget
@@ -263,11 +275,68 @@ y() {
   rm -f -- "$tmp"
 }
 
+# o — open files or folders (default: this one) in their desktop app, folders
+# in the file manager. Detached, so the prompt comes straight back; plain
+# xdg-open keeps some apps tied to the terminal until they close.
+o() {
+  local f
+  for f in "${@:-.}"; do
+    xdg-open "$f" &>/dev/null &!
+  done
+}
+
+# vs, nv — VS Code and Neovim on the given files or folders, or on this folder
+# when given none: `vs` is `code .`, `nv` is `nvim .`.
+#
+# Under niri, vs keeps VS Code on this workspace. The VS Code window here
+# nearest this terminal (by column; of two as near, the one used last) is
+# focused first, so files open in it rather than in the last one used
+# elsewhere. A new folder opens in a new window, which niri puts here. A folder
+# already open in a window on another workspace (VS Code never opens one twice,
+# it focuses that window), or a file inside one, brings that window here.
+vs() {
+  if [[ -z $NIRI_SOCKET ]] || (( ! $+commands[jq] )); then
+    code "${@:-.}"
+    return
+  fi
+  local is_code='(.app_id // "") | test("^code(_code)?$")' ws col here before
+  ws=$(niri msg -j workspaces | jq '.[] | select(.is_focused) | .id')
+  col=$(niri msg -j focused-window | jq '.layout.pos_in_scrolling_layout[0] // empty')
+  here=$(niri msg -j windows | jq --argjson ws "$ws" --argjson col "${col:-null}" "
+    [.[] | select(($is_code) and .workspace_id == \$ws)]
+    | min_by([(if \$col == null then 0 else (.layout.pos_in_scrolling_layout[0] // 1e6) - \$col end
+               | if . < 0 then -. else . end),
+              -((.focus_timestamp.secs // 0) * 1e9 + (.focus_timestamp.nanos // 0))])
+    | .id // empty")
+  if [[ -n $here ]]; then
+    niri msg action focus-window --id "$here"
+    sleep 0.2  # long enough for VS Code to count it as its last-used window
+  fi
+  before=$(niri msg -j focused-window | jq '.id // empty')
+  code "${@:-.}"
+  # VS Code focuses the window it used; if that's on another workspace, move
+  # it here (by workspace id, which niri msg can't take, so over the socket).
+  {
+    local i f
+    for i in {1..50}; do
+      sleep 0.1
+      f=($(niri msg -j focused-window | jq -r "\"\(.id) \($is_code) \(.workspace_id)\""))
+      [[ ${f[1]} == "$before" ]] && continue
+      [[ ${f[2]} == true && ${f[3]} != "$ws" ]] &&
+        print -r -- "{\"Action\":{\"MoveWindowToWorkspace\":{\"window_id\":${f[1]},\"reference\":{\"Id\":$ws},\"focus\":true}}}" |
+          nc -UN "$NIRI_SOCKET" >/dev/null
+      break
+    done
+  } &!
+}
+nv() { nvim "${@:-.}" }
+
 # direnv — the hook that loads and unloads a directory's .envrc as you cd
 (( ! ${+commands[direnv]} )) || emulate zsh -c "$(direnv hook zsh)"
 
-# eza — modern ls (theme from ~/.config/eza/theme.yml, set by the theme picker)
-if command -v eza &>/dev/null; then
+# eza — modern ls (theme from ~/.config/eza/theme.yml, set by the theme picker).
+# Not in Claude Code's shells, where ls -t and friends must mean what ls means.
+if [[ -z $CLAUDECODE ]] && command -v eza &>/dev/null; then
   alias ls='eza --group-directories-first --icons=auto'
   alias ll='eza -lah --group-directories-first --icons=auto --git'
   alias la='eza -a  --group-directories-first --icons=auto'

@@ -1,0 +1,63 @@
+// Catppuccin Frappé for niri. The theme picker links ~/.config/niri/theme.kdl here.
+layout {
+    focus-ring {
+        active-gradient from="#babbf1" to="#ca9ee6" angle=45 relative-to="workspace-view"
+        inactive-color "#737994"
+        urgent-color "#e78284"
+    }
+    // Where a window dragged with Super will land: the focus ring's gradient,
+    // half see-through so the windows under it still show.
+    insert-hint {
+        gradient from="#babbf180" to="#ca9ee680" angle=45 relative-to="workspace-view"
+    }
+    shadow {
+        color "#232634aa"
+    }
+}
+
+overview {
+    backdrop-color "#232634"
+}
+
+// The focused window glows softly in the accent colour. Floating windows
+// keep the deeper drop shadow config.kdl gives them instead.
+window-rule {
+    match is-focused=true is-floating=false
+    shadow {
+        on
+        softness 30
+        spread 2
+        offset x=0 y=0
+        color "#babbf130"
+    }
+}
+
+// The Alt+Tab switcher's highlight behind the chosen window.
+recent-windows {
+    highlight {
+        active-color "#babbf180"
+        urgent-color "#e7828480"
+    }
+}
+
+// A window shared in a call (or recorded) is outlined in red, so it's clear
+// what others can see. A shared screen isn't outlined; Waybar shows a red
+// "sharing" pill for that (.local/bin/waybar-cast).
+window-rule {
+    match is-window-cast-target=true
+    // A border rather than the focus ring, which is only drawn on the
+    // focused window: this stays when you click away to another window.
+    focus-ring {
+        off
+    }
+    border {
+        on
+        width 2
+        active-color "#e78284"
+        inactive-color "#e78284c0"
+    }
+    shadow {
+        on
+        color "#e7828450"
+    }
+}

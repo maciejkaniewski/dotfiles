@@ -10,13 +10,13 @@
 | [saghen/blink.cmp](https://github.com/Saghen/blink.cmp) | Completion engine — LSP, snippet, buffer and path sources plus `:` cmdline completion, with matching/sorting in a prebuilt Rust binary. Pinned to `1.*` on upstream's advice (v2 is still breaking). Replaced nvim-cmp and its four `cmp-*` source plugins |
 | [L3MON4D3/LuaSnip](https://github.com/L3MON4D3/LuaSnip) | Snippet engine |
 | [rafamadriz/friendly-snippets](https://github.com/rafamadriz/friendly-snippets) | Snippet content (Python, C/C++, Lua, …) — LuaSnip ships none of its own |
-| [stevearc/conform.nvim](https://github.com/stevearc/conform.nvim) | Formatting (clang-format, ruff, stylua). `stylua.toml` keeps Lua at 4-space indents; without it StyLua indents with tabs. Formatting a whole file still reflows hand-aligned columns (keymap tables, trailing comments) |
+| [stevearc/conform.nvim](https://github.com/stevearc/conform.nvim) | Formatting (clang-format, ruff, stylua). `stylua.toml` keeps Lua at 4-space indents. Without it StyLua indents with tabs. Formatting a whole file still reflows hand-aligned columns (keymap tables, trailing comments) |
 
 **Syntax & Treesitter**
 
 | Plugin | Purpose |
 |---|---|
-| [nvim-treesitter](https://github.com/nvim-treesitter/nvim-treesitter) | Parsers + queries (tracks `main`; `master` is frozen at Neovim 0.11 — see [Why Neovim is pinned](#why-neovim-is-pinned)). Highlighting and indentation are activated by `treesitter.lua` itself, since `main` ships neither |
+| [nvim-treesitter](https://github.com/nvim-treesitter/nvim-treesitter) | Parsers + queries (tracks `main`, since `master` is frozen at Neovim 0.11 — see [Why Neovim is pinned](#why-neovim-is-pinned)). Highlighting and indentation are activated by `treesitter.lua` itself, since `main` ships neither |
 | [nvim-treesitter-textobjects](https://github.com/nvim-treesitter/nvim-treesitter-textobjects) | Syntax-aware text objects (function, class/struct, parameter, loop, conditional, call, return, assignment, number, bitshift) |
 | [nvim-treesitter-context](https://github.com/nvim-treesitter/nvim-treesitter-context) | Sticky function/class header while scrolling |
 
@@ -264,7 +264,7 @@ require("luasnip.loaders.from_vscode").lazy_load()
 | `<CR>` | Confirm the highlighted item (nothing is preselected, so `<CR>` stays a newline until you pick one) |
 
 Type a prefix, `<Tab>` to expand, then `<Tab>` between the placeholders. Python
-gets 67 snippets; the ones worth memorising:
+gets 67 snippets. The ones worth memorising:
 
 | Prefix | Expands to |
 |---|---|
@@ -301,7 +301,7 @@ Claude's edits. The failure was quiet and specific:
    `silent! write`, which suppresses Neovim's usual "file has changed since
    reading it" warning.
 
-Claude's work is gone with no message. Three pieces now prevent that; the first
+Claude's work is gone with no message. Three pieces now prevent that. The first
 two live in `lua/external-edits.lua`, the third outside Neovim entirely.
 
 **1. Buffers reload eagerly.** `checktime` runs on `FocusGained`, `BufEnter`,
@@ -359,7 +359,7 @@ support policy covers only the *latest stable* and the *latest nightly*.
 
 **0.12 is a floor, not a preference.** nvim-treesitter's `main` branch — which
 `lua/plugins/treesitter.lua` now tracks — requires Neovim 0.12+ and
-`tree-sitter-cli` 0.26.1 or newer (both installed by `install.sh`; Ubuntu's apt
+`tree-sitter-cli` 0.26.1 or newer (both installed by `install.sh`, and Ubuntu's apt
 build of the CLI is 0.20.8, far too old, so it comes from a GitHub release).
 
 ### The migration off `master`

@@ -87,6 +87,14 @@ command_exists() { command -v "$1" &>/dev/null; }
 # reinstalled, and ser2net's --verify check could not pass after its removal.
 pkg_installed() { [[ $(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null) == installed ]]; }
 
+# Whether apt has a version of package $1 to install. Not `apt-cache show`:
+# that also succeeds, printing nothing, for a name other packages merely refer
+# to (22.04 has clang-19 only as one), so apt.llvm.org was never added there.
+apt_has_candidate() {
+  local c; c=$(apt-cache policy "$1" 2>/dev/null | awk '$1 == "Candidate:" { print $2 }')
+  [[ -n "$c" && "$c" != "(none)" ]]
+}
+
 # The header every command opens with. Ends with the version of the repo the
 # run used: the tag on HEAD (v1.0.0), or past one the commits since and the
 # hash (v1.0.0-3-gabc1234), or just the hash before any tag. Left off when
@@ -394,6 +402,7 @@ tool_installed_version() {
     cmake) command_exists cmake && v=$(cmake --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+') ;;
     ninja) command_exists ninja && v=$(ninja --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+') ;;
     uv)    command_exists uv && v=$(uv --version 2>/dev/null | awk '{print $2}') ;;
+    ruff)  command_exists ruff && v=$(ruff --version 2>/dev/null | awk '{print $2}') ;;
     clang) command_exists clang && v=$(clang -dumpversion 2>/dev/null | cut -d. -f1) ;;
   esac
   printf '%s' "${v,,}"
@@ -439,8 +448,11 @@ remove_mason() {
 # redirects the command's stdout/stderr but leaves stdin on the real
 # terminal, that dialog fights the spinner for the tty and can leave it in a
 # corrupted, jumbled-output state.
+# confold keeps a conffile edited here (zramswap) instead of stopping at dpkg's
+# prompt, which nothing can answer under run_spin.
 apt_get() {
-  sudo env "DEBIAN_FRONTEND=noninteractive" "NEEDRESTART_MODE=a" apt-get "$@"
+  sudo env "DEBIAN_FRONTEND=noninteractive" "NEEDRESTART_MODE=a" apt-get \
+    -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"
 }
 
 # ── Release architecture ─────────────────────────────────────────────────────────
@@ -477,8 +489,12 @@ LINKS=(
   "Neovim|$DOTFILES/.config/nvim/lazy-lock.json:$HOME/.config/nvim/lazy-lock.json"
   "Neovim|$DOTFILES/.config/nvim/stylua.toml:$HOME/.config/nvim/stylua.toml"
   "Neovim|$DOTFILES/.config/nvim/lua:$HOME/.config/nvim/lua"
+  "Neovim|$DOTFILES/.config/nvim/after:$HOME/.config/nvim/after"
   "Claude|$DOTFILES/.claude/statusline-git.sh:$HOME/.claude/statusline-git.sh"
   "Claude|$DOTFILES/.claude/nvim-checktime.sh:$HOME/.claude/nvim-checktime.sh"
+  "Claude|$DOTFILES/.claude/CLAUDE.md:$HOME/.claude/CLAUDE.md"
+  "Claude|$DOTFILES/.claude/handover-notice.sh:$HOME/.claude/handover-notice.sh"
+  "Claude|$DOTFILES/.claude/skills/handover:$HOME/.claude/skills/handover"
   "Utilities|$DOTFILES/.config/bat/themes:$HOME/.config/bat/themes"
   "Utilities|$DOTFILES/.config/delta/catppuccin.gitconfig:$HOME/.config/delta/catppuccin.gitconfig"
   "Utilities|$DOTFILES/.config/delta/gruvbox.gitconfig:$HOME/.config/delta/gruvbox.gitconfig"
@@ -487,6 +503,10 @@ LINKS=(
   "Utilities|$DOTFILES/.config/yazi/keymap.toml:$HOME/.config/yazi/keymap.toml"
   "Utilities|$DOTFILES/.config/yazi/plugins/smart-enter.yazi:$HOME/.config/yazi/plugins/smart-enter.yazi"
   "Utilities|$DOTFILES/.config/yazi/flavors:$HOME/.config/yazi/flavors"
+  # Text Editor's colour schemes, one per theme: gedit on 22.04 reads
+  # GtkSourceView 4's folder, GNOME Text Editor on 24.04 GtkSourceView 5's.
+  "Text Editor|$DOTFILES/.local/share/gtksourceview-4/styles:$HOME/.local/share/gtksourceview-4/styles"
+  "Text Editor|$DOTFILES/.local/share/gtksourceview-4/styles:$HOME/.local/share/gtksourceview-5/styles"
 )
 
 # Splits a "Section|src:dst" entry into its three parts.
@@ -501,15 +521,23 @@ link_parts() {
 # Claude Code writes /model, /config and theme changes into
 # ~/.claude/settings.json, so symlinking that file into the repo kept dirtying
 # the repo with per-machine choices. The repo now holds only the stable part
-# (.claude/settings.base.json: env, hooks, status line, plugins) and this
-# overlays it onto the live file as a plain local file. Keys the repo doesn't
-# set (model, effort, theme, permissions, ...) stay exactly as that machine has
-# them; keys it does set win, so changing a hook means editing the repo file and
-# re-running install. A legacy symlink is replaced by its contents, or by just
+# (.claude/settings.base.json with env, permissions, hooks, status line and
+# plugins) and this overlays it onto the live file as a plain local file. Keys
+# the repo doesn't set (model, effort, theme, ...) stay exactly as that machine
+# has them, and keys it does set win, so changing a hook means editing the repo
+# file and re-running install. The permission lists are the exception. They are
+# unioned, so a rule added on one machine, or by another layer merged into the
+# same file, is kept. A legacy symlink is replaced by its contents, or by just
 # the base when it dangles (the repo file it pointed at no longer exists).
 merge_claude_settings() {
   local base="$DOTFILES/.claude/settings.base.json" dst="$HOME/.claude/settings.json"
   local name="${dst#"$HOME/"}" live merged tmp
+  local union='.[0] as $live | .[1] as $repo | ($live * $repo)
+    | reduce ("allow", "deny", "ask") as $k (.;
+        if ($repo.permissions[$k] | type) == "array"
+        then .permissions[$k] = ($live.permissions[$k] // [])
+                                + ($repo.permissions[$k] - ($live.permissions[$k] // []))
+        else . end)'
   [[ -f "$base" ]] || return
   command_exists jq || { log_error "$name" "jq is required to merge the Claude settings (run --setup)"; return; }
   mkdir -p "$(dirname "$dst")"
@@ -520,7 +548,7 @@ merge_claude_settings() {
   jq -e 'type == "object"' <<<"$live" &>/dev/null \
     || { log_error "$name" "is not a JSON object — fix or remove it, then re-run"; return; }
 
-  merged=$(jq -s '.[0] * .[1]' <(printf '%s' "$live") "$base") \
+  merged=$(jq -s "$union" <(printf '%s' "$live") "$base") \
     || { log_error "$name" "merge failed"; return; }
 
   if [[ -f "$dst" && ! -L "$dst" ]] && [[ "$(jq -S . "$dst")" == "$(jq -S . <<<"$merged")" ]]; then
@@ -541,6 +569,22 @@ merge_claude_settings() {
 fix_ssh_modes() {
   [[ -d "$HOME/.ssh" ]] && chmod 700 "$HOME/.ssh"
   chmod go-w "$DOTFILES/.ssh/config"
+}
+
+# The desktop session, GNOME or niri, starts through a zsh login shell, which
+# reads ~/.zprofile but never ~/.zshrc. So what the session launches directly
+# (niri's Super+T kitty, kitty -e yazi) finds only what ~/.zprofile puts on
+# PATH; ~/.zshrc's entries reach interactive shells alone. ~/.zprofile stays
+# machine-local (other installers append to it too), so this adds one marked
+# line rather than linking the file.
+ensure_login_path() {
+  local zprofile="$HOME/.zprofile" marker="# dotfiles: login-session PATH"
+  if grep -qF "$marker" "$zprofile" 2>/dev/null; then
+    log_skip_link ".zprofile (login-session PATH already set)"; return
+  fi
+  printf '\n%s (see ensure_login_path in install.sh)\nexport PATH="$HOME/.local/kitty.app/bin:$HOME/.local/bin:$PATH"\n' "$marker" >> "$zprofile" \
+    && log_linked ".zprofile (kitty and ~/.local/bin on the login-session PATH)" \
+    || log_error ".zprofile" "could not append the PATH line"
 }
 
 make_link() {
@@ -628,7 +672,9 @@ install_apt_packages() {
     "git:Version control system"
     "git-lfs:Git Large File Storage, for repos that keep binaries in LFS"
     "libxkbcommon-x11-0:X11 keyboard library the prebuilt Kitty loads to open a window"
+    "nvme-cli:NVMe drive tools, e.g. the drive's own self-test (nvme device-self-test)"
     "python3-dev:Python headers and libpython, for building Rust/C Python extensions"
+    "smartmontools:Drive health (smartctl -a), and smartd, which logs when a drive's health changes"
     "tree:Display directory structure as a tree"
     "unzip:Extract ZIP archives, used to install fonts and StyLua"
     "valgrind:Memory error detector and profiler"
@@ -1224,8 +1270,15 @@ llvm_ensure_tinfo5() {
 # repository for the release is added first. Its packages have the same names.
 install_clang_compiler() {
   local major; major=$(tool_pin clang)
-  [[ -n "$major" ]] || return 0
-  apt-cache show "clang-$major" &>/dev/null || add_llvm_apt_repo "$major" || return
+  if [[ -z "$major" ]]; then
+    # Without a pin /opt/llvm's clang applies, so drop links an earlier pin made.
+    [[ "$(readlink /usr/local/bin/clang)" == /usr/bin/clang-* ]] || return 0
+    sudo rm -f /usr/local/bin/clang /usr/local/bin/clang++ && llvm_link_tools \
+      && log_ok "clang and clang++ → /opt/llvm (no clang= pin)" \
+      || log_error "clang" "could not relink clang and clang++ to /opt/llvm"
+    return
+  fi
+  apt_has_candidate "clang-$major" || add_llvm_apt_repo "$major" || return
   local pkg
   for pkg in "clang-$major" "libclang-$major-dev"; do
     if pkg_installed "$pkg"; then
@@ -1255,7 +1308,7 @@ add_llvm_apt_repo() {
     curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor | sudo tee '$key' >/dev/null &&
     echo 'deb [arch=${ARCH_DEB} signed-by=$key] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-$major main' | sudo tee '$list' >/dev/null &&
     sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq" \
-    && apt-cache show "clang-$major" &>/dev/null \
+    && apt_has_candidate "clang-$major" \
     && log_ok "apt.llvm.org added (Ubuntu $codename doesn't package clang-$major)" \
     || { log_error "clang-$major" "not in Ubuntu $codename's archive, and adding apt.llvm.org failed"; return 1; }
 }
@@ -1681,11 +1734,15 @@ install_bw() {
       log_skip "bw $v"; return
     fi
   fi
-  local asset="bw-linux-${latest}.zip"
-  [[ "$ARCH_DEB" == arm64 ]] && asset="bw-linux-arm64-${latest}.zip"
-  local zip="$SCRIPT_TMPDIR/$asset"
+  # The commercial-license zips are bw-bit-linux-* from 2026.11.0 and were
+  # bw-linux-* before; the new name is tried first, the old one as a fallback.
+  local arch_part=""
+  [[ "$ARCH_DEB" == arm64 ]] && arch_part="-arm64"
+  local base="https://github.com/bitwarden/clients/releases/download/cli-v${latest}"
+  local zip="$SCRIPT_TMPDIR/bw-linux${arch_part}-${latest}.zip"
   run_spin "downloading bw $latest..." \
-    curl -fsSL "https://github.com/bitwarden/clients/releases/download/cli-v${latest}/${asset}" -o "$zip" \
+    bash -c "curl -fsSL '$base/bw-bit-linux${arch_part}-${latest}.zip' -o '$zip' \
+      || curl -fsSL '$base/bw-linux${arch_part}-${latest}.zip' -o '$zip'" \
     && log_ok "downloaded bw $latest" || { log_error "bw" "download failed"; return; }
   run_spin "installing bw $latest..." \
     bash -c "unzip -o '$zip' -d '$SCRIPT_TMPDIR' bw && sudo install -m755 '$SCRIPT_TMPDIR/bw' /usr/local/bin/bw" \
@@ -1771,6 +1828,8 @@ install_fonts() {
 # `curl | sh` script — no checksum/signature check, just the upstream-
 # recommended method. Accepted tradeoff: trusting the origin host, same as
 # running any other vendor-provided installer.
+# These installers, and rustup's, uv's and Claude Code's, are saved to a file
+# before sh runs them. Piped, a failed download ran an empty script and passed.
 install_kitty() {
   install_kitty_app
   [[ -x "$HOME/.local/kitty.app/bin/kitty" ]] && kitty_desktop_files
@@ -1809,8 +1868,9 @@ install_kitty_app() {
       log_skip "Kitty $v"; return
     fi
   fi
+  local script="$SCRIPT_TMPDIR/kitty-install.sh"
   run_spin "installing Kitty $latest..." \
-    bash -c "curl -fsSL https://sw.kovidgoyal.net/kitty/installer.sh | sh /dev/stdin launch=n" \
+    bash -c "curl -fsSL https://sw.kovidgoyal.net/kitty/installer.sh -o '$script' && sh '$script' launch=n" \
     && log_ok "Kitty $latest installed" \
     || log_error "Kitty" "install failed"
 
@@ -1936,12 +1996,21 @@ install_rust() {
     else
       log_skip "Rust $v"
     fi
-    return
+  else
+    local script="$SCRIPT_TMPDIR/rustup-install.sh"
+    run_spin "installing Rust (rustup, stable)..." \
+      bash -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o '$script' && sh '$script' -y" \
+      && log_ok "Rust $("$rustc" --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+') installed" \
+      || { log_error "Rust" "install failed"; return; }
   fi
-  run_spin "installing Rust (rustup, stable)..." \
-    bash -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y" \
-    && log_ok "Rust $("$rustc" --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+') installed" \
-    || log_error "Rust" "install failed"
+  # rustup's rust-analyzer always matches the installed toolchain.
+  if "$rustup" component list --installed 2>/dev/null | grep -q '^rust-analyzer'; then
+    log_skip "rust-analyzer"
+  else
+    run_spin "adding rust-analyzer..." "$rustup" component add rust-analyzer \
+      && log_ok "rust-analyzer (rustup component)" \
+      || log_error "rust-analyzer" "rustup component add failed"
+  fi
 }
 
 # nvim-treesitter's `main` branch compiles parsers locally and needs the
@@ -2041,8 +2110,9 @@ install_omz() {
   if [[ -d "$HOME/.oh-my-zsh" ]]; then
     log_skip "Oh My Zsh"; return
   fi
+  local script="$SCRIPT_TMPDIR/omz-install.sh"
   run_spin "installing Oh My Zsh..." \
-    bash -c "RUNZSH=no CHSH=no sh -c \"\$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)\"" \
+    bash -c "curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh -o '$script' && RUNZSH=no CHSH=no sh '$script'" \
     && log_ok "Oh My Zsh" \
     || { log_error "Oh My Zsh" "install failed"; return; }
   # OMZ generates a default ~/.zshrc — remove it so our symlink can be created
@@ -2067,6 +2137,8 @@ declare -A OMZ_REPOS=(
 # whatever commit it had on the day it was made, and machines drifted apart.
 install_omz_plugins() {
   local custom="${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}"
+  # A clone would create ~/.oh-my-zsh, which install_omz then takes as installed.
+  [[ -f "$HOME/.oh-my-zsh/oh-my-zsh.sh" ]] || { log_skip "Zsh plugins (Oh My Zsh isn't installed)"; return; }
 
   local builtins=(fzf git)
   for p in "${builtins[@]}"; do
@@ -2122,8 +2194,9 @@ install_uv() {
       || log_error "uv" "update failed (installed some way other than the standalone installer?)"
     return
   fi
+  local script="$SCRIPT_TMPDIR/uv-install.sh"
   run_spin "installing uv $latest..." \
-    bash -c "curl -LsSf https://astral.sh/uv/$latest/install.sh | UV_NO_MODIFY_PATH=1 sh" \
+    bash -c "curl -LsSf https://astral.sh/uv/$latest/install.sh -o '$script' && UV_NO_MODIFY_PATH=1 sh '$script'" \
     && log_ok "uv $latest installed" \
     || log_error "uv" "install failed"
 }
@@ -2247,9 +2320,9 @@ install_claude() {
 
   remove_npm_claude
 
-  local bin="$HOME/.local/bin/claude"
+  local bin="$HOME/.local/bin/claude" script="$SCRIPT_TMPDIR/claude-install.sh"
   if [[ ! -x "$bin" ]]; then
-    run_spin "installing Claude Code..." bash -c "curl -fsSL https://claude.ai/install.sh | bash" \
+    run_spin "installing Claude Code..." bash -c "curl -fsSL https://claude.ai/install.sh -o '$script' && bash '$script'" \
       && log_ok "Claude Code $("$bin" --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+' | head -1)" \
       || log_error "Claude Code" "install failed"
     return
@@ -2435,6 +2508,1285 @@ cmd_ser2net() {
   install_ser2net
 }
 
+# ── Power and memory ─────────────────────────────────────────────────────────────
+# Copies repo file $1 (a path relative to $DOTFILES that mirrors where it goes
+# under /) into place with mode $2. Returns 0 when it changed something, 1 when
+# it was already up to date, 2 on failure — so a caller reloads only on 0.
+install_root_file() {
+  local rel="$1" mode="$2" src="$DOTFILES/$1" dst="/$1"
+  if cmp -s "$src" "$dst"; then
+    log_skip "$dst"; return 1
+  elif sudo install -D -m "$mode" -o root -g root "$src" "$dst"; then
+    log_ok "$dst"; return 0
+  fi
+  log_error "${rel##*/}" "could not install into ${dst%/*}"; return 2
+}
+
+EPP_FILES=(etc/udev/rules.d/99-amd-epp.rules usr/local/sbin/set-epp usr/lib/systemd/system-sleep/set-epp
+  usr/local/sbin/epp-follow-profile etc/systemd/system/epp-follow-profile.service)
+EPP_UNIT=epp-follow-profile.service
+
+# The EPP rule is only for AMD laptops whose power-profiles-daemon can't drive
+# amd-pstate itself. Those daemons (0.10, Ubuntu 22.04) only know intel_pstate:
+# their profiles switch the ACPI platform profile and leave the CPU's own
+# energy/performance preference at the kernel's "performance", on battery too.
+# 0.20+ (Ubuntu 24.04 on) handles amd-pstate, and a rule there would overwrite
+# the profile picked in the panel on every plug-in, so it is probed for — the
+# daemon's binary names its amd_pstate driver — rather than guessed by version.
+epp_rule_wanted() {
+  [[ "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_driver 2>/dev/null)" == amd-pstate-epp ]] || return 1
+  grep -qx Mains /sys/class/power_supply/*/type 2>/dev/null || return 1
+  pkg_installed power-profiles-daemon || return 0
+  local bin; bin=$(dpkg -L power-profiles-daemon 2>/dev/null | grep -m1 '/power-profiles-daemon$')
+  ! grep -qa amd_pstate "$bin" 2>/dev/null
+}
+
+install_amd_epp() {
+  local f changed=false
+  if ! epp_rule_wanted; then
+    # Left over from before an upgrade that brought a daemon able to do it.
+    if [[ -e /etc/udev/rules.d/99-amd-epp.rules || -e /etc/systemd/system/$EPP_UNIT ]]; then
+      sudo systemctl disable --quiet --now "$EPP_UNIT" 2>/dev/null
+      for f in "${EPP_FILES[@]}"; do sudo rm -f "/$f"; done
+      sudo systemctl daemon-reload; sudo udevadm control --reload
+      log_ok "CPU power rule removed (power-profiles-daemon now sets EPP itself)"
+    else
+      log_skip "CPU power rule (not needed: no amd-pstate-epp laptop, or power-profiles-daemon handles it)"
+    fi
+    return
+  fi
+  local unit_changed=false
+  install_root_file usr/local/sbin/set-epp 755;                  [[ $? == 0 ]] && changed=true
+  install_root_file usr/local/sbin/epp-follow-profile 755;       [[ $? == 0 ]] && unit_changed=true
+  install_root_file "etc/systemd/system/$EPP_UNIT" 644;          [[ $? == 0 ]] && unit_changed=true
+  install_root_file usr/lib/systemd/system-sleep/set-epp 755;    [[ $? == 0 ]] && changed=true
+  install_root_file etc/udev/rules.d/99-amd-epp.rules 644;       [[ $? == 0 ]] && changed=true
+
+  # The profile watcher rides along with power-profiles-daemon (WantedBy and
+  # PartOf it), so it only runs where there is a daemon to watch.
+  if pkg_installed power-profiles-daemon; then
+    if [[ "$unit_changed" == true ]] || ! systemctl is-enabled --quiet "$EPP_UNIT" || ! systemctl is-active --quiet "$EPP_UNIT"; then
+      sudo systemctl daemon-reload && sudo systemctl enable --quiet "$EPP_UNIT" && sudo systemctl restart "$EPP_UNIT" \
+        && { log_ok "$EPP_UNIT running (EPP follows the power profile)"; changed=true; } \
+        || log_error "$EPP_UNIT" "could not start — see: journalctl -u $EPP_UNIT -n 20"
+    else
+      log_skip "$EPP_UNIT (running)"
+    fi
+  fi
+  [[ "$changed" == true ]] || return 0
+  sudo udevadm control --reload \
+    && sudo /usr/local/sbin/set-epp \
+    && log_ok "CPU power rule active: EPP $(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference) now, follows the power profile and the charger from here" \
+    || log_error "udev" "reload failed — run manually: sudo udevadm control --reload"
+}
+
+# Compressed swap in RAM (zram-tools), half of RAM, zstd. With no swap at all a
+# memory spike gets something OOM-killed instead of slowing down, and
+# systemd-oomd has no swap pressure to act on. Left alone where zram is already
+# set up another way (systemd-zram-generator, or a device someone made by hand).
+ZRAM_CONF=/etc/default/zramswap
+ZRAM_SETTINGS=(ALGO=zstd PERCENT=50 PRIORITY=100)
+
+install_zram() {
+  if pkg_installed systemd-zram-generator \
+    || { ! pkg_installed zram-tools && grep -q '^/dev/zram' /proc/swaps; }; then
+    log_skip "zram swap (already set up outside zram-tools)"; return
+  fi
+  if ! pkg_installed zram-tools; then
+    run_spin "installing zram-tools..." apt_get install -y zram-tools \
+      || { log_error "zram-tools" "apt install failed"; return; }
+  fi
+  # zramswap is the package's conffile: set the three keys in place rather than
+  # replacing it, so its comments and any other key survive package upgrades.
+  local kv changed=false
+  for kv in "${ZRAM_SETTINGS[@]}"; do
+    grep -qx "$kv" "$ZRAM_CONF" 2>/dev/null && continue
+    if grep -qE "^#?[[:space:]]*${kv%%=*}=" "$ZRAM_CONF"; then
+      sudo sed -i -E "s|^#?[[:space:]]*${kv%%=*}=.*|$kv|" "$ZRAM_CONF"
+    else
+      echo "$kv" | sudo tee -a "$ZRAM_CONF" >/dev/null
+    fi
+    changed=true
+  done
+  # SIZE, when set, wins over PERCENT.
+  grep -qE '^SIZE=' "$ZRAM_CONF" && { sudo sed -i -E 's/^SIZE=/#SIZE=/' "$ZRAM_CONF"; changed=true; }
+  if [[ "$changed" == true ]] || ! grep -q '^/dev/zram' /proc/swaps; then
+    sudo systemctl enable --quiet zramswap && sudo systemctl restart zramswap \
+      && log_ok "zram swap: $(awk '$1 ~ /zram/ { printf "%.1fG", $3/1048576 }' /proc/swaps) zstd in RAM" \
+      || log_error "zramswap" "could not start — see: journalctl -u zramswap -n 20"
+  else
+    log_skip "zram swap ($(awk '$1 ~ /zram/ { printf "%.1fG", $3/1048576 }' /proc/swaps) zstd)"
+  fi
+  # swappiness 150 suits swap in RAM only. On a disk swapfile it would thrash.
+  grep -q '^/dev/zram' /proc/swaps || return 0
+  install_root_file etc/sysctl.d/99-zram.conf 644
+  [[ $? == 0 ]] && { sudo sysctl -q -p /etc/sysctl.d/99-zram.conf \
+    || log_error "sysctl" "could not apply 99-zram.conf"; }
+}
+
+# ── Logs and firewall ────────────────────────────────────────────────────────────
+JOURNAL_CAP=etc/systemd/journald.conf.d/50-max-size.conf
+
+install_journal_cap() {
+  install_root_file "$JOURNAL_CAP" 644
+  [[ $? == 0 ]] || return 0
+  sudo systemctl restart systemd-journald \
+    && log_ok "journal capped at 500M ($(journalctl --disk-usage 2>/dev/null | grep -oE '[0-9.]+[KMG]' | head -1) now)" \
+    || log_error "journald" "restart failed — the cap applies from the next boot"
+}
+
+# ufw on, incoming blocked, outgoing allowed — Ubuntu ships it off. Only when
+# it is off: a firewall someone has already set up is left exactly as it is.
+# SSH stays reachable where an SSH server is installed, and `ports firewall`
+# opens whatever ports share already serves (share/unshare keep it in step).
+install_firewall() {
+  if ! pkg_installed ufw; then
+    run_spin "installing ufw..." apt_get install -y ufw || { log_error "ufw" "apt install failed"; return; }
+  fi
+  if grep -qx 'ENABLED=yes' /etc/ufw/ufw.conf 2>/dev/null; then
+    log_skip "firewall (ufw on; its rules are left as they are)"
+  else
+    local ssh="" p
+    local -a open=()
+    # 22 for a server systemd starts on the first connection, and the ports a
+    # running sshd listens on, which needn't be 22.
+    pkg_installed openssh-server && sudo ufw allow OpenSSH >/dev/null && open+=(22)
+    while read -r p; do
+      [[ " ${open[*]} " == *" $p "* ]] || { sudo ufw allow "$p/tcp" >/dev/null && open+=("$p"); }
+    done < <(sudo ss -tlnpH 2>/dev/null | awk '/"sshd"/ { sub(/.*:/, "", $4); print $4 }' | sort -u)
+    (( ${#open[@]} )) && ssh=", SSH allowed on port $(IFS=,; echo "${open[*]}")"
+    sudo ufw default deny incoming >/dev/null && sudo ufw default allow outgoing >/dev/null \
+      && sudo ufw --force enable >/dev/null \
+      && log_ok "firewall on: incoming blocked, outgoing allowed${ssh}" \
+      || { log_error "ufw" "could not enable — run manually: sudo ufw enable"; return; }
+    # Listeners the firewall now hides from the network, so a missing one is
+    # no surprise. ser2net is left out: its ports are opened just below.
+    # Matched by port, not name, so an sshd whose port stayed closed still shows.
+    local blocked
+    blocked=$(sudo ss -tlnpH 2>/dev/null \
+      | awk -v open=" ${open[*]} " '$4 !~ /^(127\.|\[::1\])/ { p = $4; sub(/.*:/, "", p); if (!index(open, " " p " ")) print }' \
+      | grep -oP 'users:\(\("\K[^"]+' | grep -vx ser2net | sort -u | paste -sd, -)
+    [[ -n "$blocked" ]] && log_warn "now unreachable from the network: $blocked (sudo ufw allow PORT to open one)"
+  fi
+  "$DOTFILES/.local/bin/ports" firewall
+}
+
+# ── GRUB boot menu ───────────────────────────────────────────────────────────────
+# The boot menu in the theme's colours: the menu straight on the niri
+# wallpaper's glows, an accent rail by the selected entry, a countdown bar,
+# and the keys to press.
+# grub/themes holds one GRUB theme per stub, written by grub/generate.py from
+# the repo's own theme files (and checked in real GRUB with grub/preview.sh).
+# GRUB_THEME points at one fixed folder under /boot — which GRUB can read even
+# when the root file system is encrypted — and switching themes replaces what
+# is in it, so it needs no update-grub. Fonts aren't kept in the repo: the menu
+# is in Terminus, converted from fonts-terminus-otb — a bitmap font, so it stays
+# sharp where GRUB's 1-bit rendering left FiraCode ragged — and the console
+# keeps the Unifont GRUB ships.
+GRUB_THEME_DIR=/boot/grub/themes/dotfiles
+GRUB_THEME_LINE="GRUB_THEME=\"$GRUB_THEME_DIR/theme.txt\""
+GRUB_FONT=/usr/share/fonts/opentype/terminus/terminus-bold.otb
+
+grub_in_use() { [[ -f /etc/default/grub && -d /boot/grub ]] && command_exists update-grub; }
+grub_theme_managed() { grep -qxF "$GRUB_THEME_LINE" /etc/default/grub 2>/dev/null; }
+# grub.cfg can be root-only (mode 600), so it's read through sudo where that
+# needs no password. Prints nothing when it can't be read.
+grub_cfg() { cat /boot/grub/grub.cfg 2>/dev/null || sudo -n cat /boot/grub/grub.cfg 2>/dev/null; }
+
+# The stub of the theme in ~/.config/theme/current, named as apply_theme names it.
+theme_stub() {
+  local family variant
+  [[ -f "$HOME/.config/theme/current" ]] && read -r family variant < "$HOME/.config/theme/current"
+  case "$family" in
+    catppuccin) echo "$variant" ;;
+    gruvbox)    echo "gruvbox-$variant" ;;
+    dracula)    echo dracula ;;
+  esac
+}
+
+# Puts theme $1 in GRUB's folder: copied beside it, then renamed into place, so
+# a boot never finds half a theme. Returns 0 when it changed, 1 when that theme
+# is there already (checked without sudo: the files are world-readable), 2 on
+# failure.
+grub_theme_activate() {
+  local src="$DOTFILES/grub/themes/$1" new="$GRUB_THEME_DIR.new" old="$GRUB_THEME_DIR.old" sz
+  [[ -f "$src/theme.txt" ]] || return 2
+  diff -rq -x '*.pf2' "$src" "$GRUB_THEME_DIR" &>/dev/null \
+    && { [[ ! -f "$GRUB_FONT" || -f "$GRUB_THEME_DIR/terminus-20.pf2" ]]; } && return 1
+  sudo mkdir -p "${GRUB_THEME_DIR%/*}" && sudo rm -rf "$new" "$old" && sudo cp -r "$src" "$new" || return 2
+  [[ -f /usr/share/grub/unicode.pf2 ]] && sudo cp /usr/share/grub/unicode.pf2 "$new/font.pf2"
+  # The menu's Terminus at its two sizes, ASCII, Latin-1/Extended-A and arrows.
+  # update-grub loads every .pf2 here; without them GRUB falls back to Unifont.
+  if [[ -f "$GRUB_FONT" ]] && command_exists grub-mkfont; then
+    for sz in 16 20; do
+      sudo grub-mkfont -s "$sz" -r 0x20-0x7E -r 0xA0-0x17F -r 0x2190-0x2193 \
+        -o "$new/terminus-$sz.pf2" "$GRUB_FONT" || return 2
+    done
+  fi
+  { [[ ! -e "$GRUB_THEME_DIR" ]] || sudo mv "$GRUB_THEME_DIR" "$old"; } \
+    && sudo mv "$new" "$GRUB_THEME_DIR" && sudo rm -rf "$old" || return 2
+}
+
+# GRUB_GFXMODE for every screen this machine boots on, so the menu comes up at
+# that screen's own resolution rather than a blurry fallback: the built-in
+# panel's native mode first (where the menu shows with the lid open), then each
+# monitor GNOME has seen (~/.config/monitors.xml), then whatever was set, then
+# 1080p and auto. GRUB takes the first one the firmware offers. Modes taller
+# than 1600 are left out: GRUB can't scale, so on a 4K screen the menu would be
+# a sixth of the width — 1080p shows it at a readable size there.
+grub_gfx_modes() {
+  local f cur
+  cur=$(sed -n -E 's/^GRUB_GFXMODE="?([^"]*)"?$/\1/p' /etc/default/grub 2>/dev/null)
+  {
+    for f in /sys/class/drm/card*-eDP-*/modes /sys/class/drm/card*-LVDS-*/modes; do
+      [[ -s "$f" ]] && head -1 "$f"
+    done
+    [[ -f "$HOME/.config/monitors.xml" ]] && grep -oE '<(width|height)>[0-9]+' "$HOME/.config/monitors.xml" \
+      | cut -d'>' -f2 | paste -d x - -
+    tr ',' '\n' <<<"$cur"
+    echo 1920x1080
+  } 2>/dev/null | grep -xE '[0-9]+x[0-9]+' | awk -Fx '$2 <= 1600 && !seen[$0]++' | paste -sd, - | sed 's/$/,auto/'
+}
+
+# Earlier runs added --class to these two grub-common conffiles for menu icons,
+# and an edited conffile stalls apt when an update changes it. The edit is
+# undone only where that gives back the stock file by dpkg's checksum, and the
+# result is renamed into place, so the script is never missing or half written.
+# Prints the files it restored, "!path" for one it left alone.
+grub_conffiles_restore() {
+  sudo python3 - <<'EOF'
+import hashlib, os, subprocess, tempfile
+edits = [
+    ("/etc/grub.d/10_linux",
+     b"| grub_quote)' --class submenu \\$menuentry_id_option 'gnulinux-advanced-",
+     b"| grub_quote)' \\$menuentry_id_option 'gnulinux-advanced-"),
+    ("/etc/grub.d/30_uefi-firmware",
+     b"menuentry '$LABEL' --class efi \\$menuentry_id_option 'uefi-firmware'",
+     b"menuentry '$LABEL' \\$menuentry_id_option 'uefi-firmware'"),
+]
+conffiles = subprocess.run(["dpkg-query", "-W", "-f=${Conffiles}\n", "grub-common"],
+                           capture_output=True, text=True).stdout
+stock = dict(line.split()[:2] for line in conffiles.splitlines() if line.strip())
+out = []
+for path, edited, original in edits:
+    try:
+        s = open(path, "rb").read()
+    except FileNotFoundError:
+        continue
+    if s.count(edited) != 1:
+        continue
+    r = s.replace(edited, original)
+    if hashlib.md5(r).hexdigest() != stock.get(path):
+        out.append("!" + path)
+        continue
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".dotfiles-")
+    with os.fdopen(fd, "wb") as f:
+        f.write(r)
+    os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+    os.replace(tmp, path)
+    out.append(path)
+print(" ".join(out))
+EOF
+}
+
+install_grub_theme() {
+  grub_in_use || { log_skip "GRUB theme (GRUB isn't the bootloader here)"; return; }
+  if ! pkg_installed fonts-terminus-otb; then
+    run_spin "installing fonts-terminus-otb (the boot menu's font)..." apt_get install -y fonts-terminus-otb \
+      && log_ok "fonts-terminus-otb — Terminus, the boot menu's bitmap font" \
+      || log_warn "fonts-terminus-otb didn't install — the boot menu falls back to GRUB's Unifont"
+  fi
+  # Before a theme is picked, Mocha (configure_theme's fallback); picking one
+  # later switches it.
+  local stub; stub=$(theme_stub); stub=${stub:-mocha}
+  grub_theme_activate "$stub"
+  case $? in
+    0) log_ok "GRUB theme → $stub" ;;
+    1) log_skip "GRUB theme ($stub)" ;;
+    *) log_error "GRUB theme" "could not copy grub/themes/$stub into $GRUB_THEME_DIR"; return ;;
+  esac
+
+  local modes changed=false
+  modes=$(grub_gfx_modes)
+  # grub.cfg names each font file it loads, so new fonts need it regenerated.
+  if [[ -f "$GRUB_THEME_DIR/terminus-20.pf2" ]] \
+    && ! grub_cfg | grep -q "loadfont .*themes/dotfiles/terminus-20.pf2"; then
+    changed=true
+  fi
+  [[ -e /etc/default/grub.dotfiles-bak ]] || sudo cp /etc/default/grub /etc/default/grub.dotfiles-bak
+  if grub_theme_managed; then
+    log_skip "GRUB_THEME → $GRUB_THEME_DIR"
+  else
+    if grep -qE '^#?[[:space:]]*GRUB_THEME=' /etc/default/grub; then
+      sudo sed -i -E "0,/^#?[[:space:]]*GRUB_THEME=.*/s||$GRUB_THEME_LINE|" /etc/default/grub
+    else
+      echo "$GRUB_THEME_LINE" | sudo tee -a /etc/default/grub >/dev/null
+    fi
+    log_ok "GRUB_THEME → $GRUB_THEME_DIR"; changed=true
+  fi
+  if grep -qxF "GRUB_GFXMODE=\"$modes\"" /etc/default/grub; then
+    log_skip "GRUB_GFXMODE ($modes)"
+  else
+    if grep -qE '^#?[[:space:]]*GRUB_GFXMODE=' /etc/default/grub; then
+      sudo sed -i -E "0,/^#?[[:space:]]*GRUB_GFXMODE=.*/s||GRUB_GFXMODE=\"$modes\"|" /etc/default/grub
+    else
+      echo "GRUB_GFXMODE=\"$modes\"" | sudo tee -a /etc/default/grub >/dev/null
+    fi
+    log_ok "GRUB_GFXMODE → $modes"; changed=true
+  fi
+  local f restored
+  restored=$(grub_conffiles_restore)
+  for f in $restored; do
+    if [[ "$f" == !* ]]; then
+      log_warn "${f#!} still has the old --class edit and other changes, so it was left alone"
+    else
+      log_ok "${f##*/} back to stock (the old --class edit is gone)"; changed=true
+    fi
+  done
+  [[ "$changed" == true ]] || return 0
+  run_spin "updating GRUB's config..." sudo update-grub \
+    && log_ok "GRUB config regenerated (the previous /etc/default/grub is in grub.dotfiles-bak)" \
+    || log_error "update-grub" "failed — the old theme stays until it runs: sudo update-grub"
+}
+
+# ── Boot splash ─────────────────────────────────────────────────────────────────
+# Plymouth's splash while Ubuntu starts, shuts down or restarts, in place of
+# Ubuntu's (the firmware's logo again, a spinner and the Ubuntu logo). It
+# carries on from the GRUB menu: the same background and bar in the theme's
+# colours, "Starting Ubuntu" under it (plymouth/themes, written by
+# plymouth/generate.py). A LUKS password prompt shows there too. Where
+# Plymouth starts from the root file system (Ubuntu's default without
+# FRAMEBUFFER=y), a new theme shows from the next boot with nothing rebuilt;
+# where the initramfs carries Plymouth too (FRAMEBUFFER=y, e.g. for a disk
+# password), that is rebuilt as well, about 15 seconds a kernel. Putting it
+# there on purpose was tried: it hid fsck's "clean" line before the splash but
+# made the kernel stage 1.5 s slower. Ubuntu's splash back:
+#   sudo update-alternatives --auto default.plymouth
+# (and sudo update-initramfs -u -k all where the initramfs carries Plymouth;
+# the next --setup makes it the dotfiles' again).
+SPLASH_DIR=/usr/share/plymouth/themes/dotfiles
+SPLASH_FILE=$SPLASH_DIR/dotfiles.plymouth
+
+splash_possible() {
+  compgen -G "/usr/lib/*/plymouth/script.so" >/dev/null && command_exists update-initramfs
+}
+splash_managed() {
+  [[ "$(update-alternatives --query default.plymouth 2>/dev/null | sed -n 's/^Value: //p')" == "$SPLASH_FILE" ]]
+}
+# Whether the initramfs the next boot uses carries Plymouth, and whether it
+# holds theme $1: generate.py puts an empty stub-<theme> file in each, and
+# lsinitramfs lists names.
+splash_initramfs_has_plymouth() {
+  lsinitramfs /boot/initrd.img 2>/dev/null | grep -qx "usr/sbin/plymouthd"
+}
+splash_in_initramfs() {
+  lsinitramfs /boot/initrd.img 2>/dev/null | grep -qx "usr/share/plymouth/themes/dotfiles/stub-$1"
+}
+
+# Puts theme $1, with GRUB's background for it, in Plymouth's folder: copied
+# beside it, then renamed into place. Returns 0 when it changed, 1 when that
+# theme is there already (checked without sudo), 2 on failure.
+splash_activate() {
+  local src="$DOTFILES/plymouth/themes/$1" bg="$DOTFILES/grub/themes/$1/background.png"
+  local new="$SPLASH_DIR.new" old="$SPLASH_DIR.old"
+  [[ -f "$src/dotfiles.script" && -f "$bg" ]] || return 2
+  diff -rq -x background.png "$src" "$SPLASH_DIR" &>/dev/null && cmp -s "$bg" "$SPLASH_DIR/background.png" && return 1
+  sudo rm -rf "$new" "$old" && sudo cp -r "$src" "$new" && sudo cp "$bg" "$new/background.png" || return 2
+  { [[ ! -e "$SPLASH_DIR" ]] || sudo mv "$SPLASH_DIR" "$old"; } \
+    && sudo mv "$new" "$SPLASH_DIR" && sudo rm -rf "$old" || return 2
+}
+
+splash_rebuild() {
+  run_spin "rebuilding the initramfs, which carries the boot splash..." sudo update-initramfs -u -k all \
+    && log_ok "initramfs rebuilt with the new splash" \
+    || log_error "update-initramfs" "failed — the old splash stays until it runs: sudo update-initramfs -u -k all"
+}
+
+install_boot_splash() {
+  splash_possible || { log_skip "boot splash (no Plymouth with its script plugin here)"; return; }
+  local stub rc changed=false
+  stub=$(theme_stub); stub=${stub:-mocha}
+  splash_activate "$stub"; rc=$?
+  case $rc in
+    0) log_ok "boot splash → $stub"; changed=true ;;
+    1) log_skip "boot splash ($stub)" ;;
+    *) log_error "boot splash" "could not copy plymouth/themes/$stub into $SPLASH_DIR"; return ;;
+  esac
+  if splash_managed; then
+    log_skip "Plymouth theme → dotfiles"
+  else
+    # Priority 100, under Ubuntu's own (bgrt is 110), and chosen by hand:
+    # --auto then gives Ubuntu's back.
+    sudo update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth "$SPLASH_FILE" 100 >/dev/null \
+      && sudo update-alternatives --set default.plymouth "$SPLASH_FILE" >/dev/null \
+      && log_ok "Plymouth theme → dotfiles (Ubuntu's back: see docs/installation.md)" \
+      || { log_error "update-alternatives" "could not make the dotfiles splash Plymouth's theme"; return; }
+    changed=true
+  fi
+  grep -qw splash /proc/cmdline \
+    || log_warn "the kernel line has no 'splash' (GRUB_CMDLINE_LINUX_DEFAULT), so the splash shows only on shutdown"
+  # Also when an earlier rebuild failed or was skipped.
+  if splash_initramfs_has_plymouth; then
+    splash_in_initramfs "$stub" || changed=true
+    [[ "$changed" == true ]] && splash_rebuild
+  fi
+  return 0
+}
+
+# ── Login screen background ───────────────────────────────────────────────────────
+# The login screen (GDM) keeps Ubuntu's look, with the desktop's wallpaper
+# behind it: ~/.config/niri/wallpaper, or the theme's glow (GRUB's background)
+# where there is none or it is an SVG. GDM takes its look from one gresource
+# file, picked by the gdm-theme.gresource alternative; this one is Yaru's own,
+# rebuilt with the picture added and one rule at the end of its stylesheets.
+# Registered below Yaru and chosen by hand, so Ubuntu's comes back with:
+#   sudo update-alternatives --auto gdm-theme.gresource
+# It shows from the next time the login screen starts. --setup, --theme and
+# --login-bg make it; the wallpaper keys don't (it needs sudo), so after
+# changing the wallpaper, ./install.sh --login-bg brings the login screen along.
+LOGIN_DIR=/usr/share/gnome-shell/theme/dotfiles
+LOGIN_RES=$LOGIN_DIR/gnome-shell-theme.gresource
+YARU_RES=/usr/share/gnome-shell/theme/Yaru/gnome-shell-theme.gresource
+LOGIN_CSS='
+/* dotfiles: the desktop wallpaper behind the login screen */
+#lockDialogGroup {
+  background: #1d1d1d url("resource:///org/gnome/shell/theme/dotfiles-login.@EXT@");
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-position: center; }
+'
+
+login_bg_possible() {
+  [[ -f "$YARU_RES" ]] && command_exists gdm3 && command_exists gresource
+}
+login_bg_managed() {
+  [[ "$(update-alternatives --query gdm-theme.gresource 2>/dev/null | sed -n 's/^Value: //p')" == "$LOGIN_RES" ]]
+}
+# The picture to use: the wallpaper, unless it's missing or an SVG (GDM's
+# toolkit can't be relied on for those), then GRUB's background for the theme.
+login_bg_image() {
+  local wp stub
+  wp=$(readlink -f "$HOME/.config/niri/wallpaper" 2>/dev/null)
+  if [[ -f "$wp" && "$wp" =~ \.(jpg|jpeg|png)$ ]]; then echo "$wp"; return; fi
+  stub=$(theme_stub); stub=${stub:-mocha}
+  echo "$DOTFILES/grub/themes/$stub/background.png"
+}
+# What the resource was made from: the picture, Yaru's resource and the rule.
+# Kept beside it, so an unchanged login screen needs no sudo.
+login_bg_stamp() {
+  { sha256sum "$1" "$YARU_RES" | cut -d' ' -f1; printf '%s' "$LOGIN_CSS" | sha256sum | cut -d' ' -f1; } | paste -sd' ' -
+}
+
+# Builds and installs the resource. Returns 0 when it changed, 1 when it was
+# already up to date, 2 on failure.
+login_bg_activate() {
+  local img ext stamp work f
+  img=$(login_bg_image); [[ -f "$img" ]] || return 2
+  ext=${img##*.}; ext=${ext,,}; [[ "$ext" == jpeg ]] && ext=jpg
+  stamp=$(login_bg_stamp "$img")
+  [[ -f "$LOGIN_RES" && "$(cat "$LOGIN_DIR/source" 2>/dev/null)" == "$stamp" ]] && return 1
+  if ! command_exists glib-compile-resources; then
+    apt_get install -y libglib2.0-dev-bin >/dev/null 2>&1 || return 2
+  fi
+  work=$(mktemp -d -p "$SCRIPT_TMPDIR") || return 2
+  # Yaru's files, as they are; then the picture and the rule.
+  while read -r f; do
+    mkdir -p "$work/res${f%/*}" && gresource extract "$YARU_RES" "$f" > "$work/res$f" || return 2
+  done < <(gresource list "$YARU_RES")
+  cp "$img" "$work/res/org/gnome/shell/theme/dotfiles-login.$ext" || return 2
+  for f in "$work/res/org/gnome/shell/theme/gdm.css" "$work/res/org/gnome/shell/theme/Yaru/gnome-shell.css"; do
+    [[ -f "$f" ]] && printf '%s' "${LOGIN_CSS//@EXT@/$ext}" >> "$f"
+  done
+  {
+    echo '<?xml version="1.0" encoding="UTF-8"?>'
+    echo '<gresources><gresource prefix="/">'
+    (cd "$work/res" && find . -type f | sed 's|^\./||' | sort | sed 's|.*|  <file>&</file>|')
+    echo '</gresource></gresources>'
+  } > "$work/res.xml"
+  glib-compile-resources --sourcedir="$work/res" --target="$work/out.gresource" "$work/res.xml" || return 2
+  printf '%s\n' "$stamp" > "$work/source"
+  sudo install -D -m 644 "$work/out.gresource" "$LOGIN_RES" \
+    && sudo install -m 644 "$work/source" "$LOGIN_DIR/source" || return 2
+  rm -rf "$work"
+}
+
+install_login_background() {
+  login_bg_possible || { log_skip "login screen background (no GDM with Yaru here)"; return; }
+  login_bg_activate
+  case $? in
+    0) log_ok "login screen background → $(basename "$(login_bg_image)")" ;;
+    1) log_skip "login screen background ($(basename "$(login_bg_image)"))" ;;
+    *) log_error "login screen background" "could not build $LOGIN_RES"; return ;;
+  esac
+  if login_bg_managed; then
+    log_skip "GDM theme → dotfiles"
+  else
+    # Priority 5, under Yaru's 15, and chosen by hand: --auto gives Yaru's back.
+    sudo update-alternatives --install /usr/share/gnome-shell/gdm-theme.gresource gdm-theme.gresource "$LOGIN_RES" 5 >/dev/null \
+      && sudo update-alternatives --set gdm-theme.gresource "$LOGIN_RES" >/dev/null \
+      && log_ok "GDM theme → dotfiles: Ubuntu's login screen with the wallpaper (shows from the next login screen)" \
+      || log_error "update-alternatives" "could not make the dotfiles resource GDM's theme"
+  fi
+}
+
+verify_login_background() {
+  local img; img=$(login_bg_image)
+  [[ "$(cat "$LOGIN_DIR/source" 2>/dev/null)" == "$(login_bg_stamp "$img")" ]] \
+    || { echo "the login screen isn't on $(basename "$img") (run --login-bg)"; return 1; }
+  echo "login screen on $(basename "$img")"
+}
+
+# ── niri desktop ───────────────────────────────────────────────────────────────
+# niri (a scrollable-tiling Wayland compositor) as a second session on the login
+# screen, beside GNOME. Opt-in: --setup asks, or --niri adds it on its own;
+# once it is installed, --setup keeps it at the versions file's pins without
+# asking. niri and xwayland-satellite aren't packaged
+# for Ubuntu 24.04, and its Waybar (0.9.24) predates the niri modules, so all
+# three are built from source; so is fuzzel, as 24.04's (1.9.2) lacks
+# --hide-prompt and --match-nth, which the power menu uses. The rest comes
+# from apt.
+NIRI_BIN=/usr/local/bin/niri
+NIRI_BUILD_DEPS=(gcc clang libudev-dev libgbm-dev libxkbcommon-dev libegl1-mesa-dev libwayland-dev
+  libinput-dev libdbus-1-dev libsystemd-dev libseat-dev libpipewire-0.3-dev libpango1.0-dev
+  libdisplay-info-dev libxcb1-dev libxcb-cursor-dev)
+FUZZEL_BUILD_DEPS=(scdoc libtllist-dev libpng-dev)
+WAYBAR_BUILD_DEPS=(libgtkmm-3.0-dev libjsoncpp-dev libfmt-dev libspdlog-dev libgtk-layer-shell-dev
+  wayland-protocols libdbusmenu-gtk3-dev libupower-glib-dev libpulse-dev libnl-3-dev libnl-genl-3-dev
+  libxkbregistry-dev libevdev-dev libpam0g-dev libplayerctl-dev)
+# What the session runs: X11 support, launcher, notifications, lock and idle,
+# wallpaper, the polkit password prompt, the media keys,
+# clipboard history, the sound mixer Waybar opens, Thunar, and
+# Pillow, which recolours the community wallpapers.
+# pactl and gdbus are for .local/bin/osd; amixer reads the monitors' names for
+# .local/bin/sound-output; wdisplays arranges screens; Python's GTK 4 and
+# libadwaita draw night light's warmth slider (the night light itself is from
+# crates.io).
+NIRI_SESSION_PKGS=(xwayland mako-notifier swaylock swayidle swaybg policykit-1-gnome
+  playerctl cliphist wl-clipboard pulsemixer papirus-icon-theme thunar python3-pil
+  pulseaudio-utils alsa-utils libglib2.0-bin wdisplays python3-gi gir1.2-gtk-4.0 gir1.2-adw-1)
+
+# Ubuntu 22.04 (anything before 24.04) gets the same desktop with more of it
+# built from source, at the pins under "Ubuntu 22.04 only" in the versions file.
+# niri needs libinput 1.21 and 22.04 has 1.20, which GNOME uses, so a newer one
+# goes to /opt/niri-deps: not on the loader's path, so niri alone finds it, by
+# rpath. Waybar's niri modules, fuzzel and xwayland-satellite (Xwayland 23.1)
+# likewise need newer libraries than 22.04's, and it packages neither fuzzel
+# nor cliphist. niri is built without screen sharing there, as its
+# PipeWire (0.3.48) is too old for niri's bindings. Each build sees only the
+# pkg-config directories it needs, so nothing links a library from
+# /opt/niri-deps that it couldn't find again at run time.
+NIRI_DEPS=/opt/niri-deps
+NIRI_OLD_NOT_IN_APT=(libinput-dev libdisplay-info-dev cliphist)
+NIRI_OLD_BUILD_DEPS=(libmtdev-dev libffi-dev libexpat1-dev libxml2-dev
+  libdrm-dev libxcvt-dev libepoxy-dev libxfont-dev libxkbfile-dev xtrans-dev libxshmfence-dev
+  libtirpc-dev x11proto-dev libbsd-dev mesa-common-dev)
+niri_old_ubuntu() { version_lt "$(. /etc/os-release && echo "$VERSION_ID")" 24.04; }
+NIRI_LINKS=(
+  "niri|$DOTFILES/.config/niri/config.kdl:$HOME/.config/niri/config.kdl"
+  "niri|$DOTFILES/.config/waybar/config.jsonc:$HOME/.config/waybar/config.jsonc"
+  "niri|$DOTFILES/.config/waybar/modules.jsonc:$HOME/.config/waybar/modules.jsonc"
+  "niri|$DOTFILES/.config/waybar/style.css:$HOME/.config/waybar/style.css"
+  "niri|$DOTFILES/.local/bin/power-menu:$HOME/.local/bin/power-menu"
+  "niri|$DOTFILES/.local/bin/waybar-calendar:$HOME/.local/bin/waybar-calendar"
+  "niri|$DOTFILES/.local/bin/xclip:$HOME/.local/bin/xclip"
+  "niri|$DOTFILES/.local/bin/osd:$HOME/.local/bin/osd"
+  "niri|$DOTFILES/.local/bin/column-width:$HOME/.local/bin/column-width"
+  "niri|$DOTFILES/.local/bin/lock-screen:$HOME/.local/bin/lock-screen"
+  "niri|$DOTFILES/.local/bin/waybar-launch:$HOME/.local/bin/waybar-launch"
+  "niri|$DOTFILES/.local/bin/battery-notify:$HOME/.local/bin/battery-notify"
+  "niri|$DOTFILES/.local/bin/wallpaper:$HOME/.local/bin/wallpaper"
+  "niri|$DOTFILES/.local/bin/waybar-io:$HOME/.local/bin/waybar-io"
+  "niri|$DOTFILES/.local/bin/waybar-thermal:$HOME/.local/bin/waybar-thermal"
+  "niri|$DOTFILES/.local/bin/waybar-cast:$HOME/.local/bin/waybar-cast"
+  "niri|$DOTFILES/.local/bin/launcher-icons:$HOME/.local/bin/launcher-icons"
+  "niri|$DOTFILES/.local/bin/night-light:$HOME/.local/bin/night-light"
+  "niri|$DOTFILES/.local/bin/sound-output:$HOME/.local/bin/sound-output"
+  "niri|$DOTFILES/.local/bin/wifi-menu:$HOME/.local/bin/wifi-menu"
+  "niri|$DOTFILES/.local/bin/bluetooth-menu:$HOME/.local/bin/bluetooth-menu"
+  "niri|$DOTFILES/.config/autostart/nm-applet.desktop:$HOME/.config/autostart/nm-applet.desktop"
+  "niri|$DOTFILES/.config/autostart/snap-userd-autostart.desktop:$HOME/.config/autostart/snap-userd-autostart.desktop"
+  "niri|$DOTFILES/.config/autostart/org.gnome.Evolution-alarm-notify.desktop:$HOME/.config/autostart/org.gnome.Evolution-alarm-notify.desktop"
+  "niri|$DOTFILES/.config/autostart/org.gnome.DejaDup.Monitor.desktop:$HOME/.config/autostart/org.gnome.DejaDup.Monitor.desktop"
+  "niri|$DOTFILES/.config/autostart/geoclue-demo-agent.desktop:$HOME/.config/autostart/geoclue-demo-agent.desktop"
+  "niri|$DOTFILES/.config/autostart/print-applet.desktop:$HOME/.config/autostart/print-applet.desktop"
+  "niri|$DOTFILES/.config/gtk-4.0/gtk.css:$HOME/.config/gtk-4.0/gtk.css"
+)
+# adw-gtk3 draws GTK 3 apps with libadwaita's named colours, so they take the
+# theme's (.config/gtk-3.0/{variant}.css) as libadwaita apps do. Ubuntu doesn't
+# package it; its release goes here, with the version it was in a file beside.
+ADW_GTK3_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/themes"
+# xwayland-satellite has no --version, so the build records what it installed.
+XWS_STAMP=/usr/local/share/dotfiles/xwayland-satellite.version
+# swaylock-effects is patched (patches/swaylock-effects/), and only a build
+# that applied the patches writes this, so an unpatched one gets rebuilt.
+SLE_STAMP=/usr/local/share/dotfiles/swaylock-effects.version
+# Waybar likewise (patches/waybar/, and patches/waybar/22.04/ there).
+WAYBAR_STAMP=/usr/local/share/dotfiles/waybar.version
+
+# Newest release tag of GitHub repo $1, without a leading v. github_latest only
+# matches X.Y.Z, and niri numbers its releases YY.MM.
+github_latest_tag() {
+  curl -fsIL "https://github.com/$1/releases/latest" 2>/dev/null \
+    | grep -i '^location:' | grep -oP '/tag/v?\K[0-9][0-9.]*' | tail -1
+}
+
+# Short hash of the swaylock-effects patches, kept in its stamp.
+sle_patch_hash() {
+  cat "$DOTFILES"/patches/swaylock-effects/*.patch | sha256sum | cut -c1-12
+}
+
+# The Waybar patches this machine applies, and their short hash for its stamp.
+waybar_patches() {
+  printf '%s\n' "$DOTFILES"/patches/waybar/*.patch
+  niri_old_ubuntu && printf '%s\n' "$DOTFILES"/patches/waybar/22.04/*.patch
+}
+waybar_patch_hash() {
+  local patches; mapfile -t patches < <(waybar_patches)
+  cat "${patches[@]}" | sha256sum | cut -c1-12
+}
+
+niri_installed_version() {
+  case "$1" in
+    niri)               [[ -x "$NIRI_BIN" ]] && "$NIRI_BIN" --version 2>/dev/null | awk '{print $2}' ;;
+    # A Waybar built before libplayerctl-dev was a dependency has no media
+    # player module (mpris), so it counts as missing and gets rebuilt; so does
+    # one built with other patches than today's (its stamp's hash).
+    waybar)             [[ -x /usr/local/bin/waybar && -f "$WAYBAR_STAMP" ]] || return 0
+                        ldd /usr/local/bin/waybar | grep -q libplayerctl || return 0
+                        local wv wh; read -r wv wh < "$WAYBAR_STAMP"
+                        [[ "$wh" == "$(waybar_patch_hash)" ]] && echo "$wv" ;;
+    xwayland-satellite) [[ -x /usr/local/bin/xwayland-satellite && -f "$XWS_STAMP" ]] && cat "$XWS_STAMP" ;;
+    adw-gtk3)           [[ -f "$ADW_GTK3_DIR/adw-gtk3-dark/dotfiles.version" ]] && cat "$ADW_GTK3_DIR/adw-gtk3-dark/dotfiles.version" ;;
+    # The stamp also records which patches the build applied, so changing a
+    # patch rebuilds it like a version bump would.
+    swaylock-effects)   [[ -x /usr/local/bin/swaylock && -f "$SLE_STAMP" ]] || return 0
+                        local v h; read -r v h < "$SLE_STAMP"
+                        [[ "$h" == "$(sle_patch_hash)" ]] && echo "$v" ;;
+  esac
+}
+
+# A shallow clone of tag $1 of $2 into $3, without the LFS filter .gitconfig
+# sets up: --niri can run before --setup has installed git-lfs, and none of
+# these repos use it.
+clone_tag() {
+  git -c filter.lfs.process= -c filter.lfs.smudge=cat -c filter.lfs.required=false \
+    -c advice.detachedHead=false clone -q --depth 1 --branch "$1" "$2" "$3"
+}
+
+# Clones tag $3 of repo $2 (owner/name on GitHub, or a full URL elsewhere) and
+# builds it; $1 names the build log. The tree lives under ~/.cache rather than
+# /tmp, since niri's takes 2 GB, and is deleted once installed. Runs the rest
+# of the arguments in the checkout.
+build_github_tag() {
+  local name="$1" repo="$2" tag="$3"; shift 3
+  local cache="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles" src log
+  src="$cache/build/$name"; log="$cache/$name-build.log"
+  [[ "$repo" == *://* ]] || repo="https://github.com/$repo.git"
+  mkdir -p "$cache/build"; rm -rf "$src"
+  {
+    clone_tag "$tag" "$repo" "$src" && cd "$src" && "$@"
+  } >"$log" 2>&1 || { tail -5 "$log" >&2; echo "full log: $log" >&2; return 1; }
+  rm -rf "$src"
+}
+
+# The install steps, run inside the checkout by build_github_tag.
+# niri's release profile keeps line tables for backtraces, 130 MB of them;
+# stripped, the binary is about 30 MB. On 22.04 it links /opt/niri-deps'
+# libinput and libdisplay-info, and leaves out screen sharing (see NIRI_DEPS).
+# The unit names niri by a bare name (or /usr/bin/niri in older releases); the
+# full path doesn't depend on the user manager's PATH.
+niri_build_install() {
+  local args=(--release --locked) env=()
+  if niri_old_ubuntu; then
+    args+=(--no-default-features --features "dbus,systemd")
+    env=(PKG_CONFIG_PATH="$NIRI_DEPS/lib/pkgconfig"
+      RUSTFLAGS="-L native=$NIRI_DEPS/lib -C link-arg=-Wl,-rpath,$NIRI_DEPS/lib")
+  fi
+  env "${env[@]}" "$HOME/.cargo/bin/cargo" build "${args[@]}" \
+    && sudo install -m 755 -s target/release/niri /usr/local/bin/ \
+    && sudo install -m 755 resources/niri-session /usr/local/bin/ \
+    && sudo install -Dm 644 resources/niri.desktop -t /usr/local/share/wayland-sessions/ \
+    && sudo install -Dm 644 resources/niri-portals.conf -t /usr/local/share/xdg-desktop-portal/ \
+    && sudo install -Dm 644 resources/niri.service resources/niri-shutdown.target -t /etc/systemd/user/ \
+    && sudo sed -i "s|^ExecStart=niri |ExecStart=$NIRI_BIN |; s|/usr/bin/niri|$NIRI_BIN|" /etc/systemd/user/niri.service
+}
+
+xws_build_install() {
+  local version="$1"
+  "$HOME/.cargo/bin/cargo" build --release --locked \
+    && sudo install -m 755 target/release/xwayland-satellite /usr/local/bin/ \
+    && sudo install -Dm 644 /dev/null "$XWS_STAMP" \
+    && printf '%s\n' "$version" | sudo tee "$XWS_STAMP" >/dev/null
+}
+
+# gtk-layer-shell and spdlog are newer than 24.04 has, so meson builds them as
+# subprojects; static, so nothing beyond the waybar binary lands in /usr/local.
+# On 22.04 it also takes fmt from a subproject (22.04's fmt 8 doesn't compile
+# with its gcc 11 here), wayland-protocols from /opt/niri-deps, and the patches
+# in patches/waybar/22.04/ for gcc 11. The patches in patches/waybar/ apply
+# everywhere.
+waybar_build_install() {
+  local version="$1" patch extra=() pc=""
+  while read -r patch; do
+    git apply "$patch" || return 1
+  done < <(waybar_patches)
+  if niri_old_ubuntu; then
+    extra=("--force-fallback-for=fmt,spdlog"); pc="$NIRI_DEPS/share/pkgconfig"
+  fi
+  PKG_CONFIG_PATH="$pc" meson setup build --prefix=/usr/local --buildtype=release -Ddefault_library=static \
+      -Dman-pages=disabled -Dtests=disabled "${extra[@]}" \
+    && ninja -C build \
+    && sudo install -m 755 build/waybar /usr/local/bin/ \
+    && sudo install -Dm 644 /dev/null "$WAYBAR_STAMP" \
+    && printf '%s %s\n' "$version" "$(waybar_patch_hash)" | sudo tee "$WAYBAR_STAMP" >/dev/null
+}
+
+# swaylock-effects: swaylock plus a clock (and effects we don't use), for
+# .local/bin/lock-screen. Only the binary goes to /usr/local/bin, where it wins
+# over apt's swaylock on PATH; apt's stays installed for /etc/pam.d/swaylock,
+# the PAM config both use to check the password.
+# The patches in patches/swaylock-effects/ are applied first; second-time-zone
+# adds the extra clock line lock-screen asks for.
+swaylock_effects_build_install() {
+  local version="$1" patch
+  for patch in "$DOTFILES"/patches/swaylock-effects/*.patch; do
+    git apply "$patch" || return 1
+  done
+  meson setup build --buildtype=release -Dman-pages=disabled -Dgdk-pixbuf=enabled \
+    && ninja -C build \
+    && sudo install -m 755 build/swaylock /usr/local/bin/swaylock \
+    && sudo install -Dm 644 /dev/null "$SLE_STAMP" \
+    && printf '%s %s\n' "$version" "$(sle_patch_hash)" | sudo tee "$SLE_STAMP" >/dev/null
+}
+
+# Builds one of the source-built tools when it is missing or off its pin. $1 is the versions
+# file key, $2 the GitHub repo, $3 the tag prefix ("v" or nothing), $4 the step.
+install_niri_component() {
+  local key="$1" repo="$2" prefix="$3" step="$4" pin want have
+  pin=$(tool_pin "$key")
+  if [[ -n "$pin" ]]; then
+    want="$pin"
+  else
+    run_spin_capture "checking latest $key..." want github_latest_tag "$repo"
+    [[ -n "$want" ]] || { log_error "$key" "could not resolve the latest release — network down?"; return 1; }
+  fi
+  have=$(niri_installed_version "$key")
+  needs_install "$key" "$have" "$want" "$pin" || return 0
+  run_spin "building $key $want (a few minutes)..." build_github_tag "$key" "$repo" "$prefix$want" "$step" "$want" \
+    && log_ok "$key $want installed in /usr/local/bin" \
+    || { log_error "$key" "build failed"; return 1; }
+}
+
+# adw-gtk3 $1's release, unpacked beside rather than over the old copy, so a
+# failed download leaves that one in place. Without its GTK 4 part: that needs
+# GTK 4.16's CSS variables, and on 24.04's 4.14 every plain GTK 4 app logged
+# hundreds of parse errors. GTK's own Adwaita draws those apps instead, and
+# libadwaita apps never use a GTK theme.
+adw_gtk3_download() {
+  local want="$1" tmp
+  tmp=$(mktemp -d -p "$SCRIPT_TMPDIR") \
+    && curl -fsSL -o "$tmp/adw-gtk3.tar.xz" \
+      "https://github.com/lassekongo83/adw-gtk3/releases/download/v$want/adw-gtk3v$want.tar.xz" \
+    && tar -xJf "$tmp/adw-gtk3.tar.xz" -C "$tmp" \
+    && [[ -d "$tmp/adw-gtk3" && -d "$tmp/adw-gtk3-dark" ]] \
+    && rm -rf "$tmp/adw-gtk3/gtk-4.0" "$tmp/adw-gtk3-dark/gtk-4.0" \
+    && mkdir -p "$ADW_GTK3_DIR" \
+    && rm -rf "$ADW_GTK3_DIR/adw-gtk3" "$ADW_GTK3_DIR/adw-gtk3-dark" \
+    && mv "$tmp/adw-gtk3" "$tmp/adw-gtk3-dark" "$ADW_GTK3_DIR/" \
+    && echo "$want" > "$ADW_GTK3_DIR/adw-gtk3-dark/dotfiles.version"
+}
+
+install_adw_gtk3() {
+  local pin want have
+  pin=$(tool_pin adw-gtk3)
+  if [[ -n "$pin" ]]; then
+    want="$pin"
+  else
+    run_spin_capture "checking latest adw-gtk3..." want github_latest_tag lassekongo83/adw-gtk3
+    [[ -n "$want" ]] || { log_error "adw-gtk3" "could not resolve the latest release — network down?"; return 1; }
+  fi
+  have=$(niri_installed_version adw-gtk3)
+  needs_install adw-gtk3 "$have" "$want" "$pin" || return 0
+  run_spin "downloading adw-gtk3 $want..." adw_gtk3_download "$want" \
+    && log_ok "adw-gtk3 $want in ${ADW_GTK3_DIR/#$HOME/\~}" \
+    || { log_error "adw-gtk3" "download failed"; return 1; }
+}
+
+# ── niri desktop on Ubuntu 22.04 ──
+# The builds NIRI_DEPS describes. Libraries go to /opt/niri-deps; the tools
+# 22.04 lacks or has too old to /usr/local/bin, where they win over apt's on
+# PATH. None of them reports its version the same way, so each install writes
+# a stamp beside xwayland-satellite's.
+old_stamp() { echo "/usr/local/share/dotfiles/$1.version"; }
+
+# sudo has its own PATH, without ~/.local/bin where uv puts meson.
+meson_sudo_install() { sudo "$(command -v meson)" install -C build --quiet; }
+
+# The XML protocol definitions, which Waybar, fuzzel and Xwayland need newer
+# than 22.04's 1.25.
+wayland_protocols_build_install() {
+  meson setup build --prefix="$NIRI_DEPS" --libdir=lib -Dtests=false \
+    && ninja -C build \
+    && meson_sudo_install
+}
+
+# libinput for niri. Its udev rules and helpers stay in the prefix too: the
+# system's 1.20 keeps the ones in /lib/udev. The tools in bin/ have no rpath,
+# so they need LD_LIBRARY_PATH=/opt/niri-deps/lib.
+libinput_build_install() {
+  meson setup build --prefix="$NIRI_DEPS" --libdir=lib --buildtype=release \
+      -Dudev-dir="$NIRI_DEPS/lib/udev" -Ddebug-gui=false -Dtests=false -Ddocumentation=false -Dlibwacom=false \
+    && ninja -C build \
+    && meson_sudo_install
+}
+
+# Monitor EDID parsing for niri, which 22.04 doesn't package. Static, so niri
+# needs nothing of it at run time.
+libdisplay_info_build_install() {
+  meson setup build --prefix="$NIRI_DEPS" --libdir=lib --buildtype=release -Ddefault_library=static \
+    && ninja -C build \
+    && meson_sudo_install
+}
+
+# libwayland 1.21 or newer, for Xwayland alone, so in a prefix of its own:
+# niri's rpath must not reach it.
+libwayland_build_install() {
+  meson setup build --prefix="$NIRI_DEPS/xwayland" --libdir=lib --buildtype=release \
+      -Ddocumentation=false -Dtests=false -Ddtd_validation=false \
+    && ninja -C build \
+    && meson_sudo_install
+}
+
+# Xwayland 23.1, the oldest xwayland-satellite runs with; 22.04 has 22.1.
+# GNOME runs /usr/bin/Xwayland by its full path, so the link in /usr/local/bin
+# reaches only xwayland-satellite. Keyboard layouts come from the system's xkb.
+xwayland_build_install() {
+  local xw="$NIRI_DEPS/xwayland"
+  PKG_CONFIG_PATH="$xw/lib/pkgconfig:$NIRI_DEPS/share/pkgconfig" meson setup build --prefix="$xw" \
+      --libdir=lib --buildtype=release -Dc_link_args="-Wl,-rpath,$xw/lib" -Dxvfb=false -Dlibdecor=false \
+      -Dxwayland_eglstream=false -Ddocs=false -Ddevel-docs=false \
+      -Dxkb_dir=/usr/share/X11/xkb -Dxkb_bin_dir=/usr/bin -Dxkb_output_dir=/var/lib/xkb \
+    && ninja -C build \
+    && meson_sudo_install \
+    && sudo ln -sfn "$xw/bin/Xwayland" /usr/local/bin/Xwayland
+}
+
+# 22.04's swayidle (1.7) only speaks KDE's idle protocol, which niri lacks.
+swayidle_build_install() {
+  PKG_CONFIG_PATH="$NIRI_DEPS/share/pkgconfig" meson setup build --buildtype=release -Dman-pages=disabled \
+    && ninja -C build \
+    && sudo install -m 755 build/swayidle /usr/local/bin/swayidle
+}
+
+# fuzzel needs pixman 0.46 (22.04 has 0.40, 24.04 0.42): static, in its own
+# prefix so no other build links it. fcft, its font library, is newer than
+# 22.04's too, so it is built in as a subproject.
+pixman_build_install() {
+  meson setup build --prefix="$NIRI_DEPS/pixman" --libdir=lib --buildtype=release -Ddefault_library=static \
+      -Dtests=disabled -Ddemos=disabled -Dgtk=disabled -Dlibpng=disabled \
+    && ninja -C build \
+    && meson_sudo_install
+}
+
+fuzzel_build_install() {
+  local fcft; fcft=$(tool_pin fcft)
+  [[ -n "$fcft" ]] || { echo "fcft needs a pin in versions"; return 1; }
+  clone_tag "$fcft" https://codeberg.org/dnkl/fcft.git subprojects/fcft \
+    && PKG_CONFIG_PATH="$NIRI_DEPS/pixman/lib/pkgconfig:$NIRI_DEPS/share/pkgconfig" meson setup build \
+      --buildtype=release -Ddefault_library=static -Dfcft:grapheme-shaping=disabled \
+      -Dfcft:run-shaping=disabled -Dfcft:test-text-shaping=false -Dfcft:docs=disabled \
+    && ninja -C build \
+    && sudo install -m 755 build/fuzzel /usr/local/bin/fuzzel
+}
+
+# Builds one of the 22.04 components when it is missing or off its pin. $1 is
+# the versions file key, $2 the repo URL, $3 the tag prefix, $4 the step, $5 a
+# file the install leaves, which must still be there.
+install_old_component() {
+  local key="$1" url="$2" prefix="$3" step="$4" file="$5" want have=""
+  want=$(tool_pin "$key")
+  [[ -n "$want" ]] || { log_error "$key" "needs a pin in versions (the 22.04 builds take no \"latest\")"; return 1; }
+  [[ -e "$file" && -f "$(old_stamp "$key")" ]] && have=$(<"$(old_stamp "$key")")
+  needs_install "$key" "$have" "$want" "$want" || return 0
+  run_spin "building $key $want..." build_github_tag "$key" "$url" "$prefix$want" "$step" \
+    && sudo install -Dm 644 /dev/null "$(old_stamp "$key")" \
+    && printf '%s\n' "$want" | sudo tee "$(old_stamp "$key")" >/dev/null \
+    && log_ok "$key $want installed" \
+    || { log_error "$key" "build failed"; return 1; }
+}
+
+# cliphist publishes static binaries, so no Go toolchain is needed.
+install_cliphist() {
+  local want have tmp="$SCRIPT_TMPDIR/cliphist"
+  want=$(tool_pin cliphist)
+  [[ -n "$want" ]] || { log_error "cliphist" "needs a pin in versions"; return 1; }
+  # cliphist prints its version to stderr.
+  have=$(command_exists cliphist && cliphist version 2>&1 | awk '$1 == "version" { print $2 }')
+  needs_install "cliphist" "$have" "$want" "$want" || return 0
+  run_spin "downloading cliphist $want..." curl -fsSL -o "$tmp" \
+      "https://github.com/sentriz/cliphist/releases/download/v$want/v$want-linux-amd64" \
+    && sudo install -m 755 "$tmp" /usr/local/bin/cliphist \
+    && log_ok "cliphist $want installed in /usr/local/bin" \
+    || { log_error "cliphist" "download failed"; return 1; }
+}
+
+# What niri itself needs, before it is built.
+install_niri_old_deps() {
+  local fd=https://gitlab.freedesktop.org
+  install_old_component wayland-protocols "$fd/wayland/wayland-protocols.git" "" wayland_protocols_build_install \
+      "$NIRI_DEPS/share/pkgconfig/wayland-protocols.pc" \
+    && install_old_component libinput "$fd/libinput/libinput.git" "" libinput_build_install \
+      "$NIRI_DEPS/lib/libinput.so.10" \
+    && install_old_component libdisplay-info "$fd/emersion/libdisplay-info.git" "" libdisplay_info_build_install \
+      "$NIRI_DEPS/lib/libdisplay-info.a"
+}
+
+# The session's tools that 22.04 lacks or has too old.
+install_niri_old_session() {
+  local fd=https://gitlab.freedesktop.org
+  install_old_component libwayland "$fd/wayland/wayland.git" "" libwayland_build_install \
+      "$NIRI_DEPS/xwayland/lib/libwayland-client.so.0" \
+    && install_old_component xwayland "$fd/xorg/xserver.git" xwayland- xwayland_build_install /usr/local/bin/Xwayland
+  install_old_component swayidle https://github.com/swaywm/swayidle.git v swayidle_build_install /usr/local/bin/swayidle
+  install_cliphist
+}
+
+# fuzzel on every release (see NIRI_BIN's comment). apt's, where it is still
+# installed from before, stays behind /usr/local/bin's on PATH.
+install_fuzzel() {
+  install_old_component pixman https://gitlab.freedesktop.org/pixman/pixman.git pixman- pixman_build_install \
+      "$NIRI_DEPS/pixman/lib/libpixman-1.a" \
+    && install_old_component fuzzel https://codeberg.org/dnkl/fuzzel.git "" fuzzel_build_install /usr/local/bin/fuzzel
+}
+
+# Newest stable version of crate $1 on crates.io (its API wants a User-Agent).
+crates_latest() {
+  curl -fsSL -A "dotfiles-install" "https://crates.io/api/v1/crates/$1" 2>/dev/null \
+    | grep -oP '"max_stable_version":"\K[0-9.]+'
+}
+
+# The session's tools from crates.io, as Ubuntu doesn't package them: bluetui,
+# the Bluetooth manager Waybar opens in kitty, and wl-gammarelay-rs, which holds
+# the screens' colours for .local/bin/night-light and changes them without the
+# flicker of restarting wlsunset. Each crate's binary has its name.
+NIRI_CRATES=(bluetui wl-gammarelay-rs)
+
+# Builds crate $1 in a scratch root, so cargo's install records don't land in
+# ~/.local, then copies just the binary to ~/.local/bin.
+install_crate() {
+  local crate=$1 latest have root="$SCRIPT_TMPDIR/$1"
+  have=$(command_exists "$crate" && "$crate" --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+')
+  run_spin_capture "checking latest $crate..." latest crates_latest "$crate"
+  if [[ -z "$latest" ]]; then
+    [[ -n "$have" ]] && { log_skip "$crate $have (could not check latest)"; return; }
+    log_error "$crate" "could not resolve the latest release — network down?"; return 1
+  fi
+  needs_install "$crate" "$have" "$latest" "" || return 0
+  run_spin "building $crate $latest..." "$HOME/.cargo/bin/cargo" install --locked --root "$root" "$crate@$latest" \
+    && install -Dm 755 "$root/bin/$crate" "$HOME/.local/bin/$crate" \
+    && log_ok "$crate $latest installed in ~/.local/bin" \
+    || { log_error "$crate" "build failed"; return 1; }
+}
+
+# The keyboard layout is per machine, so it goes in the untracked local.kdl the
+# config includes, copied from GNOME's first input source. Never overwritten.
+write_niri_local() {
+  local local_kdl="$HOME/.config/niri/local.kdl" layout variant src
+  [[ -f "$local_kdl" ]] && { log_skip ".config/niri/local.kdl (machine-local, kept)"; return; }
+  src=$(gsettings get org.gnome.desktop.input-sources sources 2>/dev/null | grep -oP "\('xkb', '\K[^']+" | head -1)
+  layout="${src%%+*}"; variant=""; [[ "$src" == *+* ]] && variant="${src#*+}"
+  local variant_line=""
+  [[ -n "$variant" ]] && variant_line=$'\n'"            variant \"$variant\""
+  mkdir -p "${local_kdl%/*}"
+  cat > "$local_kdl" <<EOF
+// This machine's niri settings, included by ~/.config/niri/config.kdl and not
+// tracked by the dotfiles repo. The layout was copied from GNOME's.
+input {
+    keyboard {
+        xkb {
+            layout "${layout:-us}"${variant_line}
+        }
+    }
+}
+
+// Monitors: \`niri msg outputs\` lists them. For example:
+// output "eDP-1" {
+//     scale 1
+//     position x=0 y=0
+// }
+EOF
+  log_ok ".config/niri/local.kdl (keyboard layout ${layout:-us}${variant:+ $variant})"
+}
+
+# Each screen at the scale GNOME uses for it, from GNOME's saved layouts
+# (~/.config/monitors.xml): the laptop's by its connector, a monitor by niri's
+# "make model serial" name, made as niri makes it: the maker's name from the
+# PNP ID table libdisplay-info is built from, or PNP(XYZ) for a code it lacks,
+# and Unknown for a serial of 0. Left to itself niri picks a scale by pixel
+# density: 125% on a 14" 1920x1200 panel that GNOME shows at 100%. Each screen
+# is added to local.kdl once, so a scale set there by hand stays; one GNOME
+# never saw keeps niri's pick.
+niri_gnome_scales() {
+  local local_kdl="$HOME/.config/niri/local.kdl" found name scale want filter i
+  local -a added=()
+  [[ -f "$local_kdl" ]] || return 0
+  [[ -f "$HOME/.config/monitors.xml" ]] || { log_skip "screen scales (no GNOME layout, niri picks)"; return; }
+  found=$(python3 - "$HOME/.config/monitors.xml" "$local_kdl" 2>/dev/null <<'EOF'
+import collections, re, sys, xml.etree.ElementTree as ET
+xml_path, kdl_path = sys.argv[1:]
+makers = {}
+try:
+    for line in open("/usr/share/hwdata/pnp.ids", encoding="utf-8", errors="replace"):
+        code, _, maker = line.rstrip("\n").partition("\t")
+        makers[code] = maker
+except OSError:
+    pass
+have = {m.replace('\\"', '"').replace("\\\\", "\\").lower()
+        for m in re.findall(r'^output "((?:[^"\\]|\\.)*)"', open(kdl_path).read(), re.M)}
+scales = collections.defaultdict(collections.Counter)
+for lm in ET.parse(xml_path).getroot().iter("logicalmonitor"):
+    for spec in lm.iterfind("monitor/monitorspec"):
+        connector, vendor, product, serial = (spec.findtext(k, "") for k in ("connector", "vendor", "product", "serial"))
+        if connector.startswith("eDP"):
+            name = connector
+        else:
+            if not serial or re.fullmatch(r"0x0+", serial, re.I):
+                serial = "Unknown"
+            name = f"{makers.get(vendor) or f'PNP({vendor})'} {product} {serial}"
+        scales[name][lm.findtext("scale", "1")] += 1
+for name, seen in scales.items():
+    if name.lower() in have or (name.startswith("eDP") and any(h.startswith("edp") for h in have)):
+        continue
+    print(f"{name}\t{seen.most_common(1)[0][0]}")
+EOF
+  )
+  [[ -n "$found" ]] || { log_skip "screen scales (in local.kdl already)"; return; }
+  {
+    echo
+    echo "// Each screen at the scale GNOME uses for it, copied from ~/.config/monitors.xml"
+    echo "// by install.sh --niri; left to itself niri picks one by pixel density."
+    while IFS=$'\t' read -r name scale; do
+      name=${name//\\/\\\\}; name=${name//\"/\\\"}
+      printf 'output "%s" {\n    scale %s\n}\n' "$name" "$scale"
+      added+=("$name $scale")
+    done <<<"$found"
+  } >> "$local_kdl"
+  # swaybg 1.0 (22.04) keeps drawing at the old size after a scale change, so
+  # it's restarted, but only once niri has applied the new scales to the screens
+  # connected now: it reloads a moment after the file changes, and a swaybg
+  # started before that draws at the old size again. Up to 5 s.
+  if [[ -n "$NIRI_SOCKET" ]]; then
+    want=$(jq -Rn '[inputs | split("\t") | {n: (.[0] | ascii_downcase), s: (.[1] | tonumber)}]' <<<"$found")
+    filter='[.[] | select(.logical) | . as $o
+      | ("\(.make) \(.model) \(.serial // "Unknown")" | ascii_downcase) as $id
+      | $want[] | select(.n == ($o.name | ascii_downcase) or .n == $id)
+      | $o.logical.scale == .s]'
+    if niri msg -j outputs 2>/dev/null | jq -e --argjson want "$want" "$filter | length > 0" &>/dev/null; then
+      for (( i = 0; i < 50; i++ )); do
+        niri msg -j outputs 2>/dev/null | jq -e --argjson want "$want" "$filter | all" &>/dev/null && break
+        sleep 0.1
+      done
+      restart_swaybg
+    fi
+  fi
+  log_ok "screen scales as in GNOME: $(IFS=,; echo "${added[*]}" | sed 's/,/, /g')"
+}
+
+# swaybg restarted through niri, so it stays in the session rather than tied to
+# this terminal: on a new wallpaper, or a new scale it wouldn't redraw for.
+restart_swaybg() {
+  [[ -n "$NIRI_SOCKET" ]] && pgrep -x swaybg >/dev/null || return 0
+  pkill -x swaybg
+  niri msg action spawn-sh -- 'exec swaybg -m fill -i ~/.config/niri/wallpaper' &>/dev/null
+}
+
+# VS Code picks its secret store by recognising the desktop, and doesn't know
+# niri: it then offers "weaker encryption", which would stick in GNOME too.
+# Naming the store outright means the same gnome-keyring in both sessions.
+# argv.json is VS Code's per-machine file (with comments), so this edits it in
+# place, and only when it exists and names no store yet.
+vscode_use_keyring() {
+  local argv="$HOME/.vscode/argv.json"
+  [[ -f "$argv" ]] || return 0
+  grep -q '"password-store"' "$argv" && { log_skip "VS Code password store (already set)"; return; }
+  sed -i '0,/{/s//{\n\t"password-store": "gnome-libsecret",/' "$argv" \
+    && log_ok "VS Code password store → gnome-keyring (~/.vscode/argv.json)" \
+    || log_error "VS Code" "could not edit ~/.vscode/argv.json"
+}
+
+# Thunar as the app for folders (xdg-open ., links to a folder), in place of
+# GNOME Files: it starts at once and doesn't wait on GNOME's Tracker indexer.
+# mimeapps.list is per user, so GNOME's session uses it too.
+default_file_manager() {
+  command_exists xdg-mime && [[ -f /usr/share/applications/thunar.desktop ]] || return 0
+  [[ "$(xdg-mime query default inode/directory)" == thunar.desktop ]] \
+    && { log_skip "file manager: Thunar"; return; }
+  xdg-mime default thunar.desktop inode/directory \
+    && log_ok "file manager → Thunar (folders, xdg-open)" \
+    || log_error "file manager" "xdg-mime default failed"
+}
+
+# Launchers whose icon fuzzel can't show get a copy that names one it can
+# (.local/bin/launcher-icons, which niri also runs at login).
+launcher_icons() {
+  local fixed err
+  err=$(mktemp)
+  fixed=$("$DOTFILES/.local/bin/launcher-icons" 2>"$err")
+  if [[ -s "$err" ]]; then
+    SPIN_ERR_DETAIL=$(<"$err")
+    log_error "launcher icons" "some icons could not be converted"
+  fi
+  rm -f "$err"
+  if [[ -n "$fixed" ]]; then
+    log_ok "launcher icons: ${fixed//$'\n'/, }"
+  else
+    log_skip "launcher icons"
+  fi
+}
+
+# The community wallpapers (.config/niri/wallpapers/sources), recoloured for
+# each theme variant into ~/.local/share/wallpapers; ones already made are
+# kept. Not fatal: the themes' own glow wallpapers need no download.
+fetch_wallpapers() {
+  local out
+  run_spin_capture "fetching and recolouring wallpapers..." out "$DOTFILES/.local/bin/wallpaper" --fetch
+  if [[ "$out" == *" 0 failed"* ]]; then
+    log_ok "wallpapers: ${out#wallpaper: }"
+  else
+    log_error "wallpapers" "${out:-could not fetch} — network down? re-run ./install.sh --niri"
+  fi
+}
+
+# Ubuntu 22.04's mako (1.6) ships an AppArmor profile under which it can't
+# run: it may read only ~/.config/mako/config itself, not the theme file in
+# this repo that it links to, and may not claim the notification service on
+# D-Bus. mako quit at login, so no notification or OSD showed. The profile's
+# local override allows both, and nothing more.
+mako_apparmor_allow() {
+  local profile=/etc/apparmor.d/fr.emersion.Mako local=/etc/apparmor.d/local/fr.emersion.Mako
+  local rules="# dotfiles (install.sh): mako's config links to a theme file in the repo,
+# and the shipped profile lets it neither read that nor claim the
+# notification service, so mako can't start at all.
+owner $DOTFILES/.config/mako/*.conf r,
+dbus send bus=session path=/org/freedesktop/DBus interface=org.freedesktop.DBus member={RequestName,ReleaseName} peer=(name=org.freedesktop.DBus),
+dbus (send, receive) bus=session path=/org/freedesktop/Notifications,
+dbus (send, receive) bus=session path=/fr/emersion/Mako,"
+  [[ -f "$profile" ]] || return 0
+  if [[ "$(cat "$local" 2>/dev/null)" == "$rules" ]]; then
+    log_skip "mako AppArmor (allowed)"
+    return
+  fi
+  echo "$rules" | sudo tee "$local" >/dev/null \
+    && sudo apparmor_parser -r "$profile" \
+    && log_ok "mako AppArmor: may read its theme files and run the notification service" \
+    || log_error "mako" "could not extend its AppArmor profile ($local)"
+}
+
+# snapd-desktop-integration installs theme snaps matching the GTK and icon
+# themes, for snap apps. With Papirus icons it tries at every login, asking for
+# a password. Without its snap-themes-control plug it leaves themes alone and
+# keeps doing the rest; snapd remembers a manual disconnect across refreshes.
+snap_theme_installs_off() {
+  command_exists snap || return 0
+  local slot
+  slot=$(snap connections snapd-desktop-integration 2>/dev/null | awk '$1 == "snap-themes-control" { print $3 }')
+  [[ -n "$slot" && "$slot" != "-" ]] || { log_skip "snap theme installs (off)"; return; }
+  sudo snap disconnect snapd-desktop-integration:snap-themes-control \
+    && log_ok "snap theme installs off (snapd-desktop-integration)" \
+    || log_error "snapd-desktop-integration" "could not disconnect snap-themes-control"
+}
+
+install_niri_desktop() {
+  local missing=() dep crate pkgs=("${NIRI_BUILD_DEPS[@]}" "${FUZZEL_BUILD_DEPS[@]}" "${WAYBAR_BUILD_DEPS[@]}" "${NIRI_SESSION_PKGS[@]}")
+  niri_old_ubuntu && pkgs+=("${NIRI_OLD_BUILD_DEPS[@]}")
+  for dep in "${pkgs[@]}"; do
+    # On 22.04, built from source instead (install_niri_old_*).
+    niri_old_ubuntu && [[ " ${NIRI_OLD_NOT_IN_APT[*]} " == *" $dep "* ]] && continue
+    pkg_installed "$dep" || missing+=("$dep")
+  done
+  if (( ${#missing[@]} )); then
+    run_spin "installing ${#missing[@]} apt packages..." apt_get install -y "${missing[@]}" \
+      && log_ok "apt: ${missing[*]}" \
+      || { log_error "niri" "apt install failed: ${missing[*]}"; return 1; }
+  else
+    log_skip "build dependencies and session tools (apt)"
+  fi
+  [[ -x "$HOME/.cargo/bin/cargo" ]] || install_rust
+  command_exists meson || install_uv_tool meson "Meson"
+
+  if niri_old_ubuntu; then
+    install_niri_old_deps || return 1
+  fi
+  install_niri_component niri niri-wm/niri v niri_build_install || return 1
+  install_niri_component xwayland-satellite Supreeeme/xwayland-satellite v xws_build_install
+  niri_old_ubuntu && install_niri_old_session
+  install_fuzzel
+  install_niri_component waybar Alexays/Waybar "" waybar_build_install
+  install_niri_component swaylock-effects jirutka/swaylock-effects v swaylock_effects_build_install
+  install_adw_gtk3
+  for crate in "${NIRI_CRATES[@]}"; do install_crate "$crate"; done
+
+  local section_l src dst
+  for entry in "${NIRI_LINKS[@]}"; do
+    link_parts "$entry" section_l src dst
+    make_link "$src" "$dst"
+  done
+  # systemd --user turns ~/.config/autostart into services only when it starts
+  # or reloads, and it outlives logging out: without this, an autostart file
+  # linked above (nm-applet's, turning it off) waits for a reboot.
+  systemctl --user daemon-reload 2>/dev/null
+  write_niri_local
+  niri_gnome_scales
+  fetch_wallpapers
+  ensure_login_path
+  vscode_use_keyring
+  default_file_manager
+  launcher_icons
+  snap_theme_installs_off
+  mako_apparmor_allow
+  mako_unit_off
+}
+
+# The niri config starts mako itself (spawn-at-startup), but mako-notifier also
+# enables mako.service for every user's graphical session, so a second copy
+# started at each login, found the notification name taken and failed. Masked
+# for this user only: GNOME, which shows its own notifications, never needs it.
+mako_unit_off() {
+  [[ "$(systemctl --user is-enabled mako.service 2>/dev/null)" == masked ]] \
+    && { log_skip "mako.service (masked; niri starts mako)"; return; }
+  systemctl --user mask mako.service &>/dev/null && systemctl --user reset-failed mako.service &>/dev/null
+  [[ "$(systemctl --user is-enabled mako.service 2>/dev/null)" == masked ]] \
+    && log_ok "mako.service masked (niri starts mako; it was a failing second copy)" \
+    || log_error "mako" "could not mask mako.service — run: systemctl --user mask mako.service"
+}
+
+cmd_niri() {
+  echo
+  banner
+  section "niri desktop"
+  # sudo -n first: with a NOPASSWD rule, sudo -v can still insist on a password.
+  sudo -n true 2>/dev/null || sudo -v || { log_error "sudo" "authentication failed — cannot continue"; return 1; }
+  # The builds take longer than sudo's timestamp lasts.
+  ( while kill -0 "$$" 2>/dev/null; do sudo -n true; sleep 50; done ) &>/dev/null &
+  SUDO_KEEPALIVE_PID=$!
+  install_niri_desktop || return 1
+
+  # The theme files need niri on PATH to be linked, so apply the saved theme
+  # again now that it is.
+  local family="catppuccin" variant="mocha"
+  [[ -f "$HOME/.config/theme/current" ]] && read -r family variant < "$HOME/.config/theme/current"
+  section "Theme"
+  apply_theme "$family" "$variant"
+
+  echo
+  if (( FAIL_COUNT > 0 )); then
+    echo -e "\r\033[K  ${RED}${BOLD}Done with ${FAIL_COUNT} error(s).${RESET} ${SUBTEXT}See the ✗ lines above.${RESET}"
+  else
+    echo -e "\r\033[K  ${MAUVE}${BOLD}Done!${RESET} ${TEXT}Log out, pick niri from the gear on the login screen. Super+Shift+/ lists the keys.${RESET}"
+  fi
+  echo
+}
+
 # Prompts "<label> [<default>]: " and stores the reply, or the default when the
 # reply is empty, in the variable named by $3.
 ask_default() {
@@ -2518,6 +3870,48 @@ configure_identity() {
   install_profile_file "$profile" "$DOTFILES/.ssh/config.local.$profile" "$HOME/.ssh/config.local"
 }
 
+# The theme's per-machine symlinks in $HOME, each pointing at a repo file, as
+# "target:link:label" lines for stub $1 (label $2). apply_theme makes them and
+# verify_theme_links checks them, so the two read one list.
+theme_pointers() {
+  local stub="$1" label="$2"
+  local pointers=(
+    "$DOTFILES/.config/kitty/${stub}.conf:$HOME/.config/kitty/current-theme.conf:kitty theme → ${label}"
+    "$DOTFILES/.config/bat/config.${stub}:$HOME/.config/bat/config:bat theme → ${label}"
+    "$DOTFILES/.config/fzf/${stub}.sh:$HOME/.config/fzf/active.sh:fzf theme → ${label}"
+    "$DOTFILES/.config/eza/${stub}.yml:$HOME/.config/eza/theme.yml:eza theme → ${label}"
+    "$DOTFILES/.config/btop/themes/${stub}.theme:$HOME/.config/btop/themes/active.theme:btop theme → ${label}"
+    "$DOTFILES/.config/zsh-syntax-highlighting/${stub}.zsh:$HOME/.config/zsh-syntax-highlighting/active.zsh:zsh-syntax-highlighting theme → ${label}"
+    "$DOTFILES/.config/lazygit/${stub}.yml:$HOME/.config/lazygit/active-theme.yml:lazygit theme → ${label}"
+    "$DOTFILES/.config/p10k/${stub}.zsh:$HOME/.config/p10k/active.zsh:Powerlevel10k theme → ${label}"
+    "$DOTFILES/.config/yazi/${stub}.toml:$HOME/.config/yazi/theme.toml:yazi theme → ${label}"
+  )
+  # The niri session's own tools, only where --niri installed it.
+  if [[ -x "$NIRI_BIN" ]]; then
+    # The wallpaper: the theme's glow, unless one of the community wallpapers
+    # is picked (Super+Alt+W, .local/bin/wallpaper). Each variant has its own
+    # recoloured copy, so switching between variants of a family keeps the
+    # same picture in the new colours.
+    local wp_target wp_cur wp_store="${XDG_DATA_HOME:-$HOME/.local/share}/wallpapers"
+    wp_target="$DOTFILES/.config/niri/wallpapers/${stub}.svg"
+    wp_cur=$(readlink "$HOME/.config/niri/wallpaper" 2>/dev/null)
+    [[ "$wp_cur" == "$wp_store/"* && -f "$wp_store/$stub/${wp_cur##*/}" ]] && wp_target="$wp_store/$stub/${wp_cur##*/}"
+    pointers+=(
+      "$DOTFILES/.config/niri/${stub}.kdl:$HOME/.config/niri/theme.kdl:niri theme → ${label}"
+      "$DOTFILES/.config/waybar/${stub}.css:$HOME/.config/waybar/theme.css:Waybar theme → ${label}"
+      "$DOTFILES/.config/fuzzel/${stub}.ini:$HOME/.config/fuzzel/fuzzel.ini:fuzzel theme → ${label}"
+      "$DOTFILES/.config/mako/${stub}.conf:$HOME/.config/mako/config:mako theme → ${label}"
+      "$DOTFILES/.config/swaylock/${stub}.conf:$HOME/.config/swaylock/config:swaylock theme → ${label}"
+      "$DOTFILES/.config/gtk-3.0/${stub}.css:$HOME/.config/gtk-3.0/colors.css:GTK apps' colours → ${label}"
+      # GTK 3 reads only gtk.css: the colours above and its fixes for adw-gtk3.
+      # It was the colours' link itself before, so it's relinked here too.
+      "$DOTFILES/.config/gtk-3.0/gtk.css:$HOME/.config/gtk-3.0/gtk.css:GTK 3 apps' styles"
+      "$wp_target:$HOME/.config/niri/wallpaper:wallpaper → ${wp_target##*/}"
+    )
+  fi
+  printf '%s\n' "${pointers[@]}"
+}
+
 apply_theme() {
   local family="$1" variant="$2"
   local stub label delta_feature
@@ -2548,18 +3942,14 @@ apply_theme() {
     "$HOME/.config/btop/themes" "$HOME/.config/zsh-syntax-highlighting" "$HOME/.config/lazygit" \
     "$HOME/.config/p10k" "$HOME/.config/yazi"
 
-  # Each pointer is a per-machine symlink in $HOME pointing at a repo file.
-  local pointers=(
-    "$DOTFILES/.config/kitty/${stub}.conf:$HOME/.config/kitty/current-theme.conf:kitty theme → ${label}"
-    "$DOTFILES/.config/bat/config.${stub}:$HOME/.config/bat/config:bat theme → ${label}"
-    "$DOTFILES/.config/fzf/${stub}.sh:$HOME/.config/fzf/active.sh:fzf theme → ${label}"
-    "$DOTFILES/.config/eza/${stub}.yml:$HOME/.config/eza/theme.yml:eza theme → ${label}"
-    "$DOTFILES/.config/btop/themes/${stub}.theme:$HOME/.config/btop/themes/active.theme:btop theme → ${label}"
-    "$DOTFILES/.config/zsh-syntax-highlighting/${stub}.zsh:$HOME/.config/zsh-syntax-highlighting/active.zsh:zsh-syntax-highlighting theme → ${label}"
-    "$DOTFILES/.config/lazygit/${stub}.yml:$HOME/.config/lazygit/active-theme.yml:lazygit theme → ${label}"
-    "$DOTFILES/.config/p10k/${stub}.zsh:$HOME/.config/p10k/active.zsh:Powerlevel10k theme → ${label}"
-    "$DOTFILES/.config/yazi/${stub}.toml:$HOME/.config/yazi/theme.toml:yazi theme → ${label}"
-  )
+  local pointers
+  mapfile -t pointers < <(theme_pointers "$stub" "$label")
+  if [[ -x "$NIRI_BIN" ]]; then
+    mkdir -p "$HOME/.config/niri" "$HOME/.config/waybar" "$HOME/.config/fuzzel" \
+      "$HOME/.config/mako" "$HOME/.config/swaylock" "$HOME/.config/gtk-3.0"
+    # The wallpaper's link was wallpaper.svg before the per-variant copies.
+    [[ -L "$HOME/.config/niri/wallpaper.svg" ]] && rm -f "$HOME/.config/niri/wallpaper.svg"
+  fi
 
   for entry in "${pointers[@]}"; do
     local target="${entry%%:*}" rest="${entry#*:}"
@@ -2599,6 +3989,166 @@ apply_theme() {
     || log_error "delta theme" "could not write ~/.config/delta/theme.gitconfig"
 
   command_exists bat && bat cache --build &>/dev/null
+
+  # GRUB's boot menu, where --setup pointed GRUB_THEME at the dotfiles' folder.
+  # Only an actual change needs sudo, so re-applying the same theme asks for
+  # no password.
+  if grub_theme_managed; then
+    grub_theme_activate "$stub"
+    case $? in
+      0) log_ok "${SUBTEXT}GRUB boot menu → ${label}${RESET}" ;;
+      1) log_ok "${SUBTEXT}GRUB boot menu → ${label} (already)${RESET}" ;;
+      *) log_error "GRUB boot menu" "could not copy grub/themes/$stub into $GRUB_THEME_DIR" ;;
+    esac
+  fi
+
+  # Plymouth's boot splash, where --setup made it the dotfiles'. Where the
+  # initramfs carries Plymouth, a change means rebuilding it.
+  if splash_managed; then
+    splash_activate "$stub"
+    case $? in
+      0) log_ok "${SUBTEXT}boot splash → ${label}${RESET}"
+         splash_initramfs_has_plymouth && splash_rebuild ;;
+      1) log_ok "${SUBTEXT}boot splash → ${label} (already)${RESET}" ;;
+      *) log_error "boot splash" "could not copy plymouth/themes/$stub into $SPLASH_DIR" ;;
+    esac
+  fi
+
+  # The login screen's background, where --setup made it the wallpaper: the
+  # theme may have changed the picture (each variant has its own copies).
+  if login_bg_managed; then
+    login_bg_activate
+    case $? in
+      0) log_ok "${SUBTEXT}login screen → $(basename "$(login_bg_image)")${RESET}" ;;
+      1) log_ok "${SUBTEXT}login screen → $(basename "$(login_bg_image)") (already)${RESET}" ;;
+      *) log_error "login screen" "could not build $LOGIN_RES" ;;
+    esac
+  fi
+
+  # GTK 3 apps in adw-gtk3, which takes the theme's colours, where --niri
+  # installed it, or else in the Yaru accent closest to the theme; and Papirus
+  # icons where installed (--niri installs them too). Both are GNOME-wide
+  # settings, so GNOME follows too.
+  if command_exists gsettings; then
+    local yaru=purple gtk_theme
+    [[ "$family" == gruvbox ]] && yaru=olive
+    gtk_theme="Yaru-$yaru-dark"
+    [[ -d "$ADW_GTK3_DIR/adw-gtk3-dark" ]] && gtk_theme=adw-gtk3-dark
+    if [[ -d "$ADW_GTK3_DIR/$gtk_theme" || -d "/usr/share/themes/$gtk_theme" ]]; then
+      gsettings set org.gnome.desktop.interface gtk-theme "$gtk_theme" \
+        && log_ok "${SUBTEXT}GTK theme → $gtk_theme${RESET}"
+    fi
+    if [[ -d /usr/share/icons/Papirus-Dark ]]; then
+      local icons=Papirus-Dark accent
+      accent=$(grep -oP '@define-color accent_bg_color\s+\K#[0-9a-fA-F]{6}' "$DOTFILES/.config/gtk-3.0/${stub}.css" 2>/dev/null)
+      [[ -n "$accent" ]] && papirus_folders "$accent" && icons="${PAPIRUS_FOLDERS##*/}"
+      gsettings set org.gnome.desktop.interface icon-theme "$icons" \
+        && log_ok "${SUBTEXT}icon theme → $icons${RESET}"
+    fi
+    write_gtk3_settings
+
+    # Text Editor draws the text itself with a GtkSourceView colour scheme,
+    # which the GTK theme doesn't reach. The repo's schemes take the variants'
+    # names; whichever editor this release has gets the setting, and an open
+    # window switches at once.
+    local editor_key
+    for editor_key in "org.gnome.gedit.preferences.editor scheme" "org.gnome.TextEditor style-scheme"; do
+      # shellcheck disable=SC2086 # schema and key, split on purpose
+      gsettings writable $editor_key &>/dev/null || continue
+      # shellcheck disable=SC2086
+      gsettings set $editor_key "$stub" \
+        && log_ok "${SUBTEXT}Text Editor colours → ${label}${RESET}"
+    done
+  fi
+
+  # niri reloads its own config; open kitty windows, a running Waybar and mako
+  # need telling, and swaybg restarting on the new wallpaper (through niri, so
+  # it stays in the session rather than tied to this terminal).
+  pkill -USR1 -x kitty 2>/dev/null
+  pkill -USR2 -x waybar 2>/dev/null
+  command_exists makoctl && makoctl reload &>/dev/null
+  restart_swaybg
+  # The lock screen's PNG of the new wallpaper (.local/bin/lock-screen).
+  [[ -n "$NIRI_SOCKET" ]] && command_exists lock-screen && { lock-screen --prepare &>/dev/null & }
+  return 0
+}
+
+# The same GTK settings in ~/.config/gtk-3.0/settings.ini, for GTK 3 apps that
+# run under X11 (STM32CubeIDE and other Eclipse-based IDEs force it). Under
+# GNOME they get the settings over XSETTINGS from gnome-settings-daemon; niri
+# has nothing that serves XSETTINGS, so without this file they'd fall back to
+# light Yaru. GNOME's own values win wherever it runs, so the file is harmless
+# there.
+write_gtk3_settings() {
+  local key val out="$HOME/.config/gtk-3.0/settings.ini"
+  local -A gtk=([gtk-theme]=gtk-theme-name [icon-theme]=gtk-icon-theme-name
+                [font-name]=gtk-font-name [cursor-theme]=gtk-cursor-theme-name
+                [cursor-size]=gtk-cursor-theme-size)
+  mkdir -p "${out%/*}"
+  {
+    echo "# Written by ./install.sh --theme from GNOME's settings; see write_gtk3_settings."
+    echo "[Settings]"
+    for key in gtk-theme icon-theme font-name cursor-theme cursor-size; do
+      val=$(gsettings get org.gnome.desktop.interface "$key" 2>/dev/null) || continue
+      val=${val#uint32 }; val=${val//\'/}
+      echo "${gtk[$key]}=$val"
+    done
+    [[ $(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null) == *dark* ]] \
+      && echo "gtk-application-prefer-dark-theme=1"
+  } > "$out.tmp" && mv "$out.tmp" "$out" \
+    && log_ok "${SUBTEXT}GTK 3 settings.ini (for X11 apps) → $(gsettings get org.gnome.desktop.interface gtk-theme | tr -d "'")${RESET}" \
+    || log_error "GTK 3 settings" "could not write ${out#"$HOME/"}"
+}
+
+# Papirus's folders in the theme's accent $1 rather than its blue: an icon
+# theme in front of Papirus-Dark with recoloured copies of its blue folder
+# icons, and the links its plain names (folder.svg, user-home.svg, ...) make
+# to them. Papirus draws a folder in three shades of one colour, the darker
+# two 80% and 35% of the first, so any accent gets the same. 16 px folders
+# are grey outlines in Papirus-Dark, so they stay.
+PAPIRUS_FOLDERS="${XDG_DATA_HOME:-$HOME/.local/share}/icons/Papirus-Dark-dotfiles"
+papirus_folders() {
+  local accent="$1" src=/usr/share/icons/Papirus-Dark tmp="$PAPIRUS_FOLDERS.new" size dir real i dark glyph
+  local r=$((16#${accent:1:2})) g=$((16#${accent:3:2})) b=$((16#${accent:5:2}))
+  local -a dirs=() files=() links=() targets=()
+  printf -v dark '#%02x%02x%02x' $((r * 80 / 100)) $((g * 80 / 100)) $((b * 80 / 100))
+  printf -v glyph '#%02x%02x%02x' $((r * 35 / 100)) $((g * 35 / 100)) $((b * 35 / 100))
+  rm -rf "$tmp"
+  for size in 22 24 32 48 64; do
+    dir="${size}x${size}/places"
+    [[ -d "$src/$dir" ]] || continue
+    mkdir -p "$tmp/$dir" || return 1
+    real=$(readlink -f "$src/$dir")
+    # The blue variants: files recoloured, links among them copied as links.
+    mapfile -t files < <(find "$src/$dir/" -maxdepth 1 -type f \( -name '*-blue.svg' -o -name '*-blue-*.svg' \))
+    mapfile -t links < <(find "$src/$dir/" -maxdepth 1 -type l)
+    (( ${#files[@]} )) || continue
+    cp -t "$tmp/$dir" "${files[@]}" \
+      && sed -i -e "s/#5294e2/$accent/gI" -e "s/#4877b1/$dark/gI" -e "s/#1d344f/$glyph/gI" "$tmp/$dir"/*.svg \
+      || return 1
+    # Every link that ends at one of them, beside it in the same directory.
+    mapfile -t targets < <(readlink -f -- "${links[@]}")
+    for i in "${!links[@]}"; do
+      [[ "${targets[i]%/*}" == "$real" && "${targets[i]##*/}" =~ -blue(-|\.svg$) ]] \
+        && cp -P "${links[i]}" "$tmp/$dir/"
+    done
+    ln -s "${size}x${size}" "$tmp/${size}x${size}@2x"
+    dirs+=("$dir" "${size}x${size}@2x/places")
+  done
+  (( ${#dirs[@]} )) || return 1
+  {
+    echo "[Icon Theme]"
+    echo "Name=${PAPIRUS_FOLDERS##*/}"
+    echo "Comment=Papirus-Dark with folders in the colour theme's accent ($accent), made by install.sh --theme"
+    echo "Inherits=Papirus-Dark"
+    echo "Directories=$(IFS=,; echo "${dirs[*]}")"
+    for dir in "${dirs[@]}"; do
+      printf '\n[%s]\nContext=Places\nSize=%s\n' "$dir" "${dir%%x*}"
+      [[ "$dir" == *@2x/* ]] && echo "Scale=2"
+      echo "Type=Fixed"
+    done
+  } > "$tmp/index.theme" || return 1
+  rm -rf "$PAPIRUS_FOLDERS" && mv "$tmp" "$PAPIRUS_FOLDERS"
 }
 
 configure_theme() {
@@ -2745,7 +4295,7 @@ verify_versions() {
   # A pin that isn't what's installed means a build here no longer matches
   # the other machines. LLVM's pin is checked in verify_clang_tools.
   local key pin have off=""
-  for key in arm-gcc cmake ninja uv clang; do
+  for key in arm-gcc cmake ninja uv clang ruff; do
     pin=$(tool_pin "$key"); [[ -n "$pin" ]] || continue
     have=$(tool_installed_version "$key")
     [[ "$have" == "$pin" ]] || off+="$key ${have:-missing} (pinned $pin), "
@@ -2947,15 +4497,36 @@ verify_symlinks() {
   echo 'no dangling links in ~/.local/bin, /usr/local/bin or /opt'
 }
 
-# install.sh is ~2,700 lines of bash that nothing else exercises line by line, so
-# lint it here: a bug like `local a="$1" b="$a"` passes bash -n and every smoke
-# test, and just quietly never does its job. Warnings and up only; style and info
-# notes are advice, not defects.
+# Only --theme (or --link) makes the theme's links, so a pull that adds one
+# leaves it missing here until then.
+verify_theme_links() {
+  local stub; stub=$(theme_stub)
+  [[ -n "$stub" ]] || { echo 'no theme picked (run --theme)'; return 1; }
+  local entry target link n=0 bad=""
+  while IFS= read -r entry; do
+    target="${entry%%:*}"; link="${entry#*:}"; link="${link%%:*}"
+    n=$(( n + 1 ))
+    [[ -e "$link" && "$(readlink -f "$link")" == "$(readlink -f "$target")" ]] || bad+="${link#"$HOME/"} "
+  done < <(theme_pointers "$stub" "")
+  [[ -z "$bad" ]] || { echo "not on $stub: ${bad% } (run --theme)"; return 1; }
+  echo "$n links on $stub"
+}
+
+# install.sh is ~3,800 lines of bash that nothing else exercises line by line, so
+# lint it here, with the shell scripts in .local/bin: a bug like
+# `local a="$1" b="$a"` passes bash -n and every smoke test, and just quietly
+# never does its job. Warnings and up only; style and info notes are advice,
+# not defects. The scripts are picked by their #! line, so the Python ones
+# (waybar-calendar) are left out.
 verify_shell_lint() {
   command_exists shellcheck || { echo 'shellcheck not found on PATH (run --setup)'; return 1; }
-  local out; out=$(shellcheck -S warning -f gcc "$DOTFILES/install.sh" 2>&1)
+  local scripts=("$DOTFILES/install.sh") f out
+  for f in "$DOTFILES"/.local/bin/*; do
+    head -1 "$f" | grep -qE '^#!.*(ba|/)sh' && scripts+=("$f")
+  done
+  out=$(shellcheck -S warning -f gcc "${scripts[@]}" 2>&1)
   [[ -z "$out" ]] || { echo "$(wc -l <<<"$out") shellcheck warning(s), first: $(head -1 <<<"$out" | sed "s|^$DOTFILES/||")"; return 1; }
-  echo 'install.sh passes shellcheck (warnings and up)'
+  echo "install.sh and $(( ${#scripts[@]} - 1 )) scripts in .local/bin pass shellcheck (warnings and up)"
 }
 
 # The group database, not `id -nG` with no argument: a user added during this
@@ -2983,8 +4554,110 @@ verify_ser2net() {
   echo "ser2net $v (gensio $(gensio_installed_version)) from source; unit installed"
 }
 
+# Only run where --niri installed it: the source builds and the crates.io tools
+# are present and the config, with its theme and local includes, parses.
+verify_niri() {
+  local key v versions=""
+  for key in niri xwayland-satellite waybar swaylock-effects adw-gtk3; do
+    v=$(niri_installed_version "$key")
+    [[ -n "$v" ]] || { echo "$key missing (run --niri)"; return 1; }
+    versions+="$key $v, "
+  done
+  for key in "${NIRI_CRATES[@]}"; do
+    command_exists "$key" || { echo "$key missing (run --niri)"; return 1; }
+  done
+  [[ -f "$(old_stamp fuzzel)" ]] || { echo "fuzzel not built from source (run --niri)"; return 1; }
+  versions+="fuzzel $(<"$(old_stamp fuzzel)"), "
+  if niri_old_ubuntu; then
+    for key in wayland-protocols libinput libdisplay-info libwayland xwayland swayidle pixman; do
+      [[ -f "$(old_stamp "$key")" ]] || { echo "$key missing (run --niri)"; return 1; }
+    done
+    ldd "$NIRI_BIN" | grep -q "$NIRI_DEPS/lib/libinput" \
+      || { echo "niri doesn't load its libinput from $NIRI_DEPS (run --niri)"; return 1; }
+    versions+="22.04 builds in $NIRI_DEPS, "
+  fi
+  # A script or config added to NIRI_LINKS since the last --niri isn't linked
+  # yet, and niri's spawn-at-startup of a missing script fails silently.
+  local entry section_l src dst missing=""
+  for entry in "${NIRI_LINKS[@]}"; do
+    link_parts "$entry" section_l src dst
+    [[ "$(readlink "$dst")" == "$src" ]] || missing+="${dst/#$HOME/\~} "
+  done
+  [[ -z "$missing" ]] || { echo "not linked: ${missing% } (run --niri)"; return 1; }
+  "$NIRI_BIN" validate &>/dev/null || { echo ".config/niri/config.kdl does not parse (niri validate)"; return 1; }
+  echo "${versions%, }; config valid"
+}
+
 # dpkg -C rather than `apt-get check` on purpose: it needs no sudo, and this
 # runs after the keepalive is dropped.
+# Only where --setup installs the rule (epp_rule_wanted): the files match the
+# repo, the profile watcher runs, and every core's EPP is what set-epp says the
+# profile and charger call for (--print shares its table rather than copying it).
+verify_amd_epp() {
+  local f
+  for f in "${EPP_FILES[@]}"; do
+    cmp -s "$DOTFILES/$f" "/$f" || { echo "/$f missing or out of date (run --setup)"; return 1; }
+  done
+  if pkg_installed power-profiles-daemon; then
+    systemctl is-active --quiet "$EPP_UNIT" || { echo "$EPP_UNIT not running (run --setup)"; return 1; }
+  fi
+  local want got; want=$(/usr/local/sbin/set-epp --print)
+  got=$(sort -u /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference)
+  [[ "$got" == "$want" ]] || { echo "EPP is ${got//$'\n'/,}, expected $want for the profile and charger"; return 1; }
+  local profile s power="on battery"; profile=$(powerprofilesctl get 2>/dev/null)
+  for s in /sys/class/power_supply/*; do
+    [[ "$(cat "$s/type")" == Mains && "$(cat "$s/online")" == 1 ]] && power="on the charger"
+  done
+  echo "EPP $want (${profile:-no profile daemon}, $power)"
+}
+
+verify_zram() {
+  local size; size=$(awk '$1 ~ /^\/dev\/zram/ { printf "%.1fG", $3/1048576 }' /proc/swaps)
+  [[ -n "$size" ]] || { echo 'no zram swap active (run --setup)'; return 1; }
+  cmp -s "$DOTFILES/etc/sysctl.d/99-zram.conf" /etc/sysctl.d/99-zram.conf \
+    || { echo '/etc/sysctl.d/99-zram.conf missing or out of date (run --setup)'; return 1; }
+  [[ "$(cat /proc/sys/vm/swappiness)" == 150 ]] || { echo "vm.swappiness is $(cat /proc/sys/vm/swappiness), expected 150"; return 1; }
+  echo "$size zram swap, swappiness 150"
+}
+
+verify_logs_firewall() {
+  cmp -s "$DOTFILES/$JOURNAL_CAP" "/$JOURNAL_CAP" || { echo "/$JOURNAL_CAP missing or out of date (run --setup)"; return 1; }
+  grep -qx 'ENABLED=yes' /etc/ufw/ufw.conf 2>/dev/null || { echo 'ufw is off (run --setup, or: sudo ufw enable)'; return 1; }
+  echo "journal capped at 500M; ufw on, incoming blocked by default"
+}
+
+# Only where --setup took over GRUB_THEME: grub.cfg loads the fixed folder, and
+# the folder holds the theme ~/.config/theme/current names.
+verify_grub_theme() {
+  local stub; stub=$(theme_stub); stub=${stub:-mocha}
+  diff -rq -x '*.pf2' "$DOTFILES/grub/themes/$stub" "$GRUB_THEME_DIR" &>/dev/null \
+    || { echo "the boot menu isn't in $stub (run --theme)"; return 1; }
+  local cfg; cfg=$(grub_cfg)
+  # Root-only and no sudo at hand: a missing file isn't the same as a wrong one.
+  [[ -n "$cfg" ]] || { echo "boot menu in $stub (grub.cfg is root-only: rerun after sudo -v to check it)"; return 0; }
+  grep -qE "^[[:space:]]*set theme=.*grub/themes/dotfiles/theme\.txt" <<<"$cfg" \
+    || { echo "grub.cfg doesn't load $GRUB_THEME_DIR (run: sudo update-grub)"; return 1; }
+  local fonts="Terminus"
+  grep -qE "^[[:space:]]*loadfont .*grub/themes/dotfiles/terminus-20\.pf2" <<<"$cfg" \
+    || fonts="GRUB's Unifont (Terminus not loaded: run --setup)"
+  echo "boot menu in $stub, $fonts"
+}
+
+# Only where --setup made the dotfiles' splash Plymouth's theme: the folder
+# holds the current theme, and so does the initramfs, where it carries Plymouth.
+verify_boot_splash() {
+  local stub; stub=$(theme_stub); stub=${stub:-mocha}
+  diff -rq -x background.png "$DOTFILES/plymouth/themes/$stub" "$SPLASH_DIR" &>/dev/null \
+    || { echo "the splash isn't in $stub (run --theme)"; return 1; }
+  if splash_initramfs_has_plymouth; then
+    splash_in_initramfs "$stub" \
+      || { echo "the initramfs holds another splash (run: sudo update-initramfs -u -k all)"; return 1; }
+    echo "boot splash in $stub, in the initramfs too"
+  else
+    echo "boot splash in $stub"
+  fi
+}
+
 verify_dpkg_state() {
   local out; out=$(dpkg -C 2>&1)
   [[ -z "$out" ]] || { echo 'dpkg reports half-configured or broken packages'; return 1; }
@@ -3011,8 +4684,16 @@ verify_install() {
   vcheck "CLI tools"         verify_cli_tools
   vcheck "zsh plugins"       verify_zsh_plugins
   vcheck "symlinks"          verify_symlinks
+  vcheck "theme links"       verify_theme_links
   vcheck "serial ports"      verify_serial_access
   vcheck "ser2net"           verify_ser2net
+  epp_rule_wanted && vcheck "CPU power rule" verify_amd_epp
+  pkg_installed zram-tools && vcheck "zram swap" verify_zram
+  vcheck "logs + firewall"   verify_logs_firewall
+  grub_theme_managed && vcheck "GRUB theme" verify_grub_theme
+  splash_managed && vcheck "boot splash" verify_boot_splash
+  login_bg_managed && vcheck "login screen" verify_login_background
+  [[ -x "$NIRI_BIN" ]] && vcheck "niri desktop" verify_niri
   vcheck "shell lint"        verify_shell_lint
   vcheck "dpkg state"        verify_dpkg_state
 
@@ -3022,6 +4703,18 @@ verify_install() {
 cmd_setup() {
   echo
   banner
+
+  # Asked first, so the long run after it needs nobody at the keyboard. Where
+  # niri is already installed there's nothing to ask: --setup keeps it at the
+  # versions file's pins. Without a terminal to ask on, it's left out.
+  local want_niri=false niri_new=false reply
+  if [[ -x "$NIRI_BIN" ]]; then
+    want_niri=true
+  elif [[ -t 0 ]]; then
+    printf "\r\033[K  ${TEXT}Also add the niri tiling session beside GNOME? Builds niri and Waybar from source. [y/N] ${RESET}"
+    reset_tty_for_read; read -r reply
+    [[ "$reply" =~ ^[Yy]$ ]] && want_niri=true niri_new=true
+  fi
 
   # Everything after this needs sudo, so without it there is nothing to continue
   # into: each later step would fail in turn and bury the one real cause.
@@ -3094,6 +4787,27 @@ cmd_setup() {
   install_serial_access
   install_ser2net
 
+  section "Power and memory"
+  install_amd_epp
+  install_zram
+
+  section "Logs and firewall"
+  install_journal_cap
+  install_firewall
+
+  section "Boot menu, splash and login screen"
+  install_grub_theme
+  install_boot_splash
+  install_login_background
+
+  # Opt-in: the question above, or --niri on its own later.
+  section "niri desktop"
+  if [[ $want_niri == true ]]; then
+    install_niri_desktop
+  else
+    log_skip "left out (./install.sh --niri adds it later)"
+  fi
+
   # Nothing past this point needs sudo — stop refreshing the credential so the
   # background loop can't contend with the interactive [y/N] prompts below for
   # the controlling terminal.
@@ -3110,6 +4824,7 @@ cmd_setup() {
   done
   merge_claude_settings
   fix_ssh_modes
+  ensure_login_path
 
   configure_theme
   configure_identity
@@ -3126,6 +4841,9 @@ cmd_setup() {
     echo -e "\r\033[K  ${MAUVE}${BOLD}Done!${RESET} ${YELLOW}Log out and back in, then open Kitty: the new login shell (Zsh) and group memberships start with the next session.${RESET}"
   else
     echo -e "\r\033[K  ${MAUVE}${BOLD}Done!${RESET} ${TEXT}Everything is set up.${RESET}"
+  fi
+  if [[ $niri_new == true && -x "$NIRI_BIN" ]]; then
+    echo -e "\r\033[K  ${TEXT}For niri: log out, pick it from the gear on the login screen. Super+Shift+/ lists the keys.${RESET}"
   fi
   echo
 }
@@ -3160,6 +4878,14 @@ cmd_theme() {
   echo
 }
 
+cmd_login_bg() {
+  echo
+  banner
+  section "Login screen background"
+  install_login_background
+  echo
+}
+
 cmd_identity() {
   echo
   banner
@@ -3186,6 +4912,7 @@ cmd_link() {
   done
   merge_claude_settings
   fix_ssh_modes
+  ensure_login_path
 
   configure_theme
 
@@ -3200,7 +4927,7 @@ cmd_clean() {
 
   section "Removing symlinks"
   local section_l src dst
-  for entry in "${LINKS[@]}"; do
+  for entry in "${LINKS[@]}" "${NIRI_LINKS[@]}"; do
     link_parts "$entry" section_l src dst
     remove_link "$src" "$dst"
   done
@@ -3215,6 +4942,17 @@ cmd_clean() {
     "$HOME/.config/zsh-syntax-highlighting/active.zsh:$DOTFILES/.config/zsh-syntax-highlighting/"
     "$HOME/.config/lazygit/active-theme.yml:$DOTFILES/.config/lazygit/"
     "$HOME/.config/p10k/active.zsh:$DOTFILES/.config/p10k/"
+    "$HOME/.config/yazi/theme.toml:$DOTFILES/.config/yazi/"
+    "$HOME/.config/niri/theme.kdl:$DOTFILES/.config/niri/"
+    "$HOME/.config/waybar/theme.css:$DOTFILES/.config/waybar/"
+    "$HOME/.config/fuzzel/fuzzel.ini:$DOTFILES/.config/fuzzel/"
+    "$HOME/.config/mako/config:$DOTFILES/.config/mako/"
+    "$HOME/.config/swaylock/config:$DOTFILES/.config/swaylock/"
+    "$HOME/.config/gtk-3.0/colors.css:$DOTFILES/.config/gtk-3.0/"
+    "$HOME/.config/gtk-3.0/gtk.css:$DOTFILES/.config/gtk-3.0/"
+    "$HOME/.config/niri/wallpaper:$DOTFILES/.config/niri/wallpapers/"
+    "$HOME/.config/niri/wallpaper:${XDG_DATA_HOME:-$HOME/.local/share}/wallpapers/"
+    "$HOME/.config/niri/wallpaper.svg:$DOTFILES/.config/niri/wallpapers/"
   )
   for entry in "${pointers[@]}"; do
     local link="${entry%%:*}" prefix="${entry#*:}"
@@ -3348,17 +5086,19 @@ usage() {
   echo
   echo -e "  ${TEXT}${BOLD}Usage:${RESET}"
   echo -e "    ${GREEN}./install.sh${RESET}               ${SUBTEXT}Create dotfile symlinks${RESET}"
-  echo -e "    ${GREEN}./install.sh -s, --setup${RESET}   ${SUBTEXT}Full system bootstrap${RESET}"
+  echo -e "    ${GREEN}./install.sh -s, --setup${RESET}   ${SUBTEXT}Full system bootstrap (asks whether to add niri)${RESET}"
   echo -e "    ${GREEN}./install.sh -c, --clean${RESET}   ${SUBTEXT}Remove all dotfile symlinks${RESET}"
   echo -e "    ${GREEN}./install.sh -v, --verify${RESET}  ${SUBTEXT}Check the installed toolchain works${RESET}"
   echo -e "    ${GREEN}./install.sh --theme${RESET}       ${SUBTEXT}Pick or re-apply the color theme, nothing else${RESET}"
   echo -e "    ${GREEN}./install.sh --identity${RESET}    ${SUBTEXT}Set your git name and email, pick the personal or work profile, nothing else${RESET}"
   echo -e "    ${GREEN}./install.sh --llvm${RESET}        ${SUBTEXT}Show the LLVM pin, the active version and what's on disk${RESET}"
   echo -e "    ${GREEN}./install.sh --ser2net${RESET}     ${SUBTEXT}Build the newest ser2net and gensio from source, for ports share, nothing else${RESET}"
+  echo -e "    ${GREEN}./install.sh --niri${RESET}        ${SUBTEXT}Add the niri tiling session to the login screen (builds niri, xwayland-satellite, Waybar)${RESET}"
+  echo -e "    ${GREEN}./install.sh --login-bg${RESET}    ${SUBTEXT}Put the current wallpaper behind the login screen (after changing it), nothing else${RESET}"
   echo -e "    ${GREEN}./install.sh -h, --help${RESET}    ${SUBTEXT}Show this help message${RESET}"
   echo
   echo -e "  ${TEXT}${BOLD}Tool versions:${RESET}"
-  echo -e "    ${SUBTEXT}LLVM, the clang compiler, the Arm toolchain, CMake, Ninja and Ruff are installed at the versions${RESET}"
+  echo -e "    ${SUBTEXT}LLVM, the clang compiler, the Arm toolchain, CMake, Ninja, Ruff and the niri desktop are installed at the versions${RESET}"
   echo -e "    ${SUBTEXT}in the repo's versions file, and Powerlevel10k and the zsh plugins at the commits it pins.${RESET}"
   echo -e "    ${SUBTEXT}Override one per machine in ~/.config/dotfiles/versions.${RESET}"
   echo
@@ -3374,7 +5114,7 @@ usage() {
   echo -e "  ${TEXT}${BOLD}--setup installs:${RESET}"
   echo -e "    ${TEXT}${BOLD}System${RESET}"
   echo -e "      ${SUBTEXT}System update        ${TEXT}git-core PPA, then apt update & upgrade${RESET}"
-  echo -e "      ${SUBTEXT}System packages      ${TEXT}build-essential, curl, fonts-symbola, g++, gcc, git, git-lfs, tree, unzip, valgrind, wget, zsh${RESET}"
+  echo -e "      ${SUBTEXT}System packages      ${TEXT}build-essential, curl, fonts-symbola, g++, gcc, git, git-lfs, libxkbcommon-x11-0, nvme-cli, python3-dev, smartmontools, tree, unzip, valgrind, wget, zsh${RESET}"
   echo -e "    ${TEXT}${BOLD}Command-line tools${RESET}"
   echo -e "      ${SUBTEXT}bat                  ${TEXT}syntax-highlighted file viewer${RESET}"
   echo -e "      ${SUBTEXT}delta                ${TEXT}git diff viewer${RESET}"
@@ -3396,11 +5136,11 @@ usage() {
   echo -e "      ${SUBTEXT}gh                   ${TEXT}GitHub CLI: pull requests, actions, issues (latest, GitHub .deb)${RESET}"
   echo -e "      ${SUBTEXT}Bitwarden CLI        ${TEXT}bw, backs the git credential helper for HTTPS remotes (latest, GitHub release)${RESET}"
   echo -e "    ${TEXT}${BOLD}Build toolchain${RESET}"
-  echo -e "      ${SUBTEXT}CMake                ${TEXT}build system generator (latest, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}ninja                ${TEXT}build system, used with cmake (latest, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}ARM GNU Toolchain    ${TEXT}bare-metal arm-none-eabi-gcc/gdb/etc. (latest, GitLab release)${RESET}"
-  echo -e "      ${SUBTEXT}LLVM/Clang tools     ${TEXT}clangd, clang-format, clang-tidy, clang, lld (GitHub release; honours the --llvm pin, else latest; 7-12GB per version)${RESET}"
-  echo -e "      ${SUBTEXT}Rust                 ${TEXT}rustc, cargo, rustfmt, clippy (official rustup installer, stable)${RESET}"
+  echo -e "      ${SUBTEXT}CMake                ${TEXT}build system generator (pinned in versions, GitHub release)${RESET}"
+  echo -e "      ${SUBTEXT}ninja                ${TEXT}build system, used with cmake (pinned in versions, GitHub release)${RESET}"
+  echo -e "      ${SUBTEXT}ARM GNU Toolchain    ${TEXT}bare-metal arm-none-eabi-gcc/gdb/etc. (pinned in versions, GitLab release)${RESET}"
+  echo -e "      ${SUBTEXT}LLVM/Clang tools     ${TEXT}clangd, clang-format, clang-tidy, clang, lld (pinned in versions or by --llvm, GitHub release, 7-12GB per version)${RESET}"
+  echo -e "      ${SUBTEXT}Rust                 ${TEXT}rustc, cargo, rustfmt, clippy, rust-analyzer (official rustup installer, stable)${RESET}"
   echo -e "    ${TEXT}${BOLD}Python${RESET}"
   echo -e "      ${SUBTEXT}uv                   ${TEXT}Python versions, projects and venvs (standalone installer; replaces pyenv + Poetry)${RESET}"
   echo -e "    ${TEXT}${BOLD}Editor tooling${RESET}"
@@ -3408,7 +5148,7 @@ usage() {
   echo -e "      ${SUBTEXT}Ruff                 ${TEXT}Python linter/formatter (uv tool, on PATH for Neovim and the CLI)${RESET}"
   echo -e "      ${SUBTEXT}basedpyright         ${TEXT}Python type checker (uv tool, on PATH for Neovim and the CLI)${RESET}"
   echo -e "      ${SUBTEXT}StyLua               ${TEXT}Lua formatter (GitHub release, on PATH for Neovim and the CLI)${RESET}"
-  echo -e "      ${SUBTEXT}shellcheck           ${TEXT}shell script linter; --verify runs it on install.sh (uv tool)${RESET}"
+  echo -e "      ${SUBTEXT}shellcheck           ${TEXT}shell script linter; --verify runs it on install.sh and .local/bin (uv tool)${RESET}"
   echo -e "      ${SUBTEXT}lua-language-server  ${TEXT}Lua language server for Neovim (GitHub release, in ~/.local)${RESET}"
   echo -e "    ${TEXT}${BOLD}Shell and fonts${RESET}"
   echo -e "      ${SUBTEXT}Oh My Zsh            ${TEXT}zsh framework${RESET}"
@@ -3424,9 +5164,19 @@ usage() {
   echo -e "      ${SUBTEXT}FTDI latency rule    ${TEXT}udev sets every FTDI port's latency timer to 1 ms on plug-in${RESET}"
   echo -e "      ${SUBTEXT}ports                ${TEXT}list USB serial ports, -w to watch plug/unplug, share/unshare one on the network${RESET}"
   echo -e "      ${SUBTEXT}ser2net              ${TEXT}newest ser2net + gensio built from source into /usr/local, for ports share${RESET}"
+  echo -e "    ${TEXT}${BOLD}Power and memory${RESET}"
+  echo -e "      ${SUBTEXT}CPU power rule       ${TEXT}AMD laptops with an old power-profiles-daemon: CPU EPP follows the power profile; in Balanced, the charger${RESET}"
+  echo -e "      ${SUBTEXT}zram swap            ${TEXT}compressed swap in RAM, half its size, zstd (zram-tools), swappiness 150${RESET}"
+  echo -e "    ${TEXT}${BOLD}Logs and firewall${RESET}"
+  echo -e "      ${SUBTEXT}journal cap          ${TEXT}system logs kept to 500M (journald's default allows up to 4G)${RESET}"
+  echo -e "      ${SUBTEXT}ufw                  ${TEXT}firewall on when off: incoming blocked, SSH allowed if a server is installed; ports share opens its ports${RESET}"
+  echo -e "    ${TEXT}${BOLD}Boot menu, splash and login screen${RESET}"
+  echo -e "      ${SUBTEXT}GRUB theme           ${TEXT}the boot menu in the theme's colours and wallpaper glows, at each screen's own resolution; --theme switches it${RESET}"
+  echo -e "      ${SUBTEXT}Boot splash          ${TEXT}Plymouth carries on from the menu: its background and bar, \"Starting Ubuntu\"; --theme switches it${RESET}"
+  echo -e "      ${SUBTEXT}Login background     ${TEXT}Ubuntu's login screen with the desktop wallpaper behind it; --theme and --login-bg update it${RESET}"
   echo -e "    ${TEXT}${BOLD}Configuration${RESET}"
   echo -e "      ${SUBTEXT}Dotfile symlinks${RESET}"
-  echo -e "      ${SUBTEXT}Theme                ${TEXT}pick Catppuccin (frappe/macchiato/mocha), Gruvbox Dark, or Dracula — kitty + bat + nvim + fzf + eza + tab bar + btop + zsh-syntax-highlighting + lazygit + delta + Powerlevel10k + yazi${RESET}"
+  echo -e "      ${SUBTEXT}Theme                ${TEXT}pick Catppuccin (frappe/macchiato/mocha), Gruvbox Dark, or Dracula — kitty + bat + nvim + fzf + eza + tab bar + btop + zsh-syntax-highlighting + lazygit + delta + Powerlevel10k + yazi, and the niri session's bar, launcher, notifications and lock screen${RESET}"
   echo -e "      ${SUBTEXT}Default terminal     ${TEXT}Kitty via gsettings${RESET}"
   echo -e "      ${SUBTEXT}Default shell        ${TEXT}Zsh via chsh${RESET}"
   echo -e "      ${SUBTEXT}Verification         ${TEXT}compiles/runs C + C++, cross-compiles for bare-metal Arm, drives clangd, builds with cmake+ninja${RESET}"
@@ -3451,6 +5201,8 @@ case "${1}" in
   --identity)    cmd_identity ;;
   --llvm)        cmd_llvm "${2:-}" ;;
   --ser2net)     cmd_ser2net ;;
+  --niri)        cmd_niri ;;
+  --login-bg)    cmd_login_bg ;;
   -h | --help)   usage ;;
   *)
     echo -e "\n  ${RED}Unknown option:${RESET} $1"
