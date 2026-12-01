@@ -12,11 +12,11 @@ Answer yes when `./install.sh --setup` asks, or, on a machine that's already set
 ./install.sh --niri
 ```
 
-- **Built from source, at the versions in [`versions`](../versions):** niri, xwayland-satellite (runs X11 apps), Waybar and fuzzel (the launcher and menus, with pixman 0.46 and fcft built in, into `/usr/local/bin`). Ubuntu 24.04 packages none of the first two, its Waybar 0.9.24 predates the niri modules, and its fuzzel 1.9.2 can't hide the search line or match against a column the menu doesn't show (`--hide-prompt`, `--match-nth`), which the power menu needs; 26.04 has Waybar 0.15 but still no niri, and the same apt packages under the same names. The builds need Rust and take about 15 minutes the first time; niri's binary is installed stripped (about 26 MB rather than 133). Once niri is installed, `--setup` rebuilds only when a pin moves.
+- **Built from source, at the versions in [`versions`](../versions):** niri, xwayland-satellite (runs X11 apps), Waybar, swaylock-effects (the lock screen, patched for a second clock) and fuzzel (the launcher and menus, with pixman 0.46 and fcft built in), into `/usr/local/bin`. Ubuntu 24.04 packages none of the first two, its Waybar 0.9.24 predates the niri modules, and its fuzzel 1.9.2 can't hide the search line or match against a column the menu doesn't show (`--hide-prompt`, `--match-nth`), which the power menu needs. 26.04 has Waybar 0.15 but still no niri, and the same apt packages under the same names. bluetui (pairing Bluetooth devices) and wl-gammarelay-rs (night light's colours) are built from crates.io at their latest releases, into `~/.local/bin`. The builds need Rust and take about 15 minutes the first time. niri's binary is installed stripped (about 26 MB rather than 133). Once niri is installed, `--setup` rebuilds only when a pin moves.
 - **Downloaded, at the version in `versions`:** adw-gtk3, the GTK 3 theme that takes the theme's colours, into `~/.local/share/themes`. Ubuntu doesn't package it.
-- **From apt:** mako (notifications), swaylock and swayidle (lock and idle), swaybg (wallpaper), the GNOME polkit agent (password prompts; run through X11, since on Wayland it crashes as soon as it's asked), playerctl (media keys), wdisplays (arranging screens), and the build dependencies.
+- **From apt:** mako (notifications), swayidle (locking when idle), swaylock (only for its PAM file, which swaylock-effects uses), swaybg (wallpaper), the GNOME polkit agent (password prompts, run through X11 since on Wayland it crashes as soon as it's asked), playerctl (media keys), wdisplays (arranging screens), and the build dependencies.
 - **snapd-desktop-integration's theme installs off:** it would otherwise try to install a theme snap matching the Papirus icons at every login, asking for a password. `--niri` disconnects its `snap-themes-control` plug; everything else it does stays.
-- **Launcher icons fuzzel can't show:** fuzzel draws PNG and plain SVG only. A launcher whose icon is an XPM or ICO file (STM32CubeIDE's, STM32CubeProgrammer's) gets a PNG copy in `~/.local/share/icons/dotfiles`. An icon Papirus doesn't have is taken from the app's own files, system, `/usr/local` or flatpak: if its SVG wraps a bitmap, which fuzzel draws blank (DSView's, PrusaSlicer's G-code viewer's), or it's only under `/usr/local/share`, where fuzzel doesn't find it by name, the launcher gets the largest PNG there, or a PNG made from the SVG. ARandR, whose `display` icon Papirus lacks, gets Papirus's display-settings one. Each is a copy of the launcher in `~/.local/share/applications`, removed again once the original is uninstalled. `.local/bin/launcher-icons` does this, and niri runs it at every login, so an app installed since is fixed by the next one.
+- **Launcher icons fuzzel can't show:** fuzzel draws PNG and plain SVG only. A launcher whose icon is an XPM or ICO file (STM32CubeIDE's, STM32CubeProgrammer's) gets a PNG copy in `~/.local/share/icons/dotfiles`. An icon Papirus doesn't have is taken from the app's own files, system, `/usr/local` or flatpak. If its SVG wraps a bitmap, which fuzzel draws blank (DSView's, PrusaSlicer's G-code viewer's), or it's only under `/usr/local/share`, where fuzzel doesn't find it by name, the launcher gets the largest PNG there, or a PNG made from the SVG. ARandR, whose `display` icon Papirus lacks, gets Papirus's display-settings one. Each is a copy of the launcher in `~/.local/share/applications`, removed again once the original is uninstalled and made again once an update changes it. `.local/bin/launcher-icons` does this, and niri runs it at every login, so an app installed since is fixed by the next one.
 - **Configs:** `.config/niri/config.kdl` and Waybar's config and stylesheet are symlinked, and `~/.config/niri/local.kdl` is written with this machine's keyboard layout and each screen's scale, all copied from GNOME.
 - **Wallpapers:** the community wallpapers listed in `.config/niri/wallpapers/sources` (by repo, pinned commit and path) are downloaded once each and recoloured with Pillow into every variant of their family, in `~/.local/share/wallpapers/{variant}/`. Only the list is in this repo, since the images are other people's work under their collections' terms. `wallpaper --fetch` does it again, skipping ones already made; a folder made with older settings is made again.
 
@@ -47,7 +47,7 @@ Each of these leaves a stamp in `/usr/local/share/dotfiles/`, so `--setup` rebui
 | Sound | Waybar's volume; clicking opens pulsemixer in a floating kitty (per-app volume, devices). Right-click picks where sound plays, in fuzzel (`.local/bin/sound-output`): the outputs that can play now, a monitor's speakers by the monitor's name, the current one ticked, and mute last. What's playing moves to the pick. Beside it, the mic turns red and crossed out while muted; click it to mute or unmute, as the mic-mute key does |
 | Bluetooth | Waybar's Bluetooth icon; hover for the connected devices. Click for the paired ones in fuzzel (`.local/bin/bluetooth-menu`), connected ones first with a tick and their battery when they report it: pick one to connect it, or to disconnect it if it's connected. Bluetooth off or on and pairing a new device come last; pairing opens [bluetui](https://github.com/pythops/bluetui) in a floating kitty |
 | Lock and idle | `.local/bin/lock-screen`: swaylock-effects (built from source, patched by `patches/swaylock-effects/second-time-zone.patch`) over the theme's wallpaper, with the time and date in the ring and, under them, the first zone of `~/.config/waybar/timezones` ("10:45 EST", the time only); plain swaylock over the wallpaper if swaylock-effects is missing. A blurred community wallpaper is a JPEG and loads at once; for a glow SVG, which swaylock takes about a second to draw, it uses a PNG of it kept in `~/.cache/lock-screen`. Either way it appears at once, within a tenth of a second, with no fade. |
-| Media | Waybar shows what's playing (Spotify, a browser tab: anything that speaks MPRIS) and hides when nothing is. Click to play or pause, right-click or scroll for the next track, middle-click for the previous. Waybar is built with libplayerctl for this, and patched (`patches/waybar/mpris-hide-stopped.patch`) so a stopped player hides it too: upstream leaves the last title on the bar, as if still playing, when a browser tab's video ends |
+| Media | Waybar shows what's playing (Spotify, a browser tab: anything that speaks MPRIS) and hides when nothing is. Click to play or pause, right-click or scroll down for the next track, middle-click or scroll up for the previous. Waybar is built with libplayerctl for this, and patched (`patches/waybar/mpris-hide-stopped.patch`) so a stopped player hides it too: upstream leaves the last title on the bar, as if still playing, when a browser tab's video ends |
 | Disk and network | Waybar shows how full `/` is; hover for free space and the current download and upload speed of whichever interface has the default route (`.local/bin/waybar-io`) |
 | Power menu | `.local/bin/power-menu`: lock, suspend, log out, reboot or shut down, picked in fuzzel with the arrows and Enter or the mouse. It has no search line, and typing leaves the list as it is: fuzzel matches what's typed against a hidden column that every input fits |
 | Clipboard history | cliphist stores what you copy, text and images |
@@ -86,18 +86,21 @@ Each of these leaves a stamp in `/usr/local/share/dotfiles/`, so `--setup` rebui
 | `Super+Alt+` arrow | Move the whole workspace to the monitor that way |
 | `Super+1`…`9`, `Super+U/I` | Go to a workspace, or the one below or above |
 | `Super+Ctrl+1`…`9` | Move the column to a workspace |
-| `Super+R` | Cycle the column width: a quarter, a third, a half, two thirds, three quarters, full |
+| `Super+Home` / `Super+End` | Focus the first / last column. With `Ctrl`, move the column there |
+| `Super+R` / `Super+Shift+R` | Cycle the column width forwards / back through a quarter, a third, a half, two thirds, three quarters and full |
 | `Super+F` / `Super+Shift+F` | Maximise the column / fullscreen the window, which covers the bar too |
+| `Super+Ctrl+F` | Widen the column into the free space beside it |
 | `Super+B` | Hide or show the bar; windows take the space |
 | `Super+Shift+B` | Make the focused screen the main one, with the full bar |
 | `Super+C` | Centre the column |
 | `Super+-` / `Super+=` | Narrow or widen the column by 10%, never past full width (`.local/bin/column-width`) |
 | `Super+[` / `Super+]` | Pull a window into the neighbouring column, or push it out into its own |
 | `Super+W` | Show the column as tabs |
-| `Super+V` | Float the window, or tile it again |
+| `Super+V` / `Super+Shift+V` | Float the window, or tile it again / move the focus between floating and tiled windows |
 | `Super+O` | Overview of every workspace |
 | `Print`, `Ctrl+Print`, `Alt+Print` | Screenshot a region, the screen, the window (saved to `~/Pictures/Screenshots` and copied) |
 | `Super+Alt+L` | Lock the screen |
+| `Super+Shift+P` | Switch the monitors off. A key or the mouse switches them on again |
 | `Super+Alt+W` | Next wallpaper |
 | `Ctrl+Alt+Delete` | Power menu |
 | `Super+Shift+C` | Clipboard history: pick an entry to copy it back, then paste with `Ctrl+V` |
@@ -129,7 +132,7 @@ The volume, brightness and media keys work as usual, also on the lock screen.
 
 - Browsers open at two thirds of the screen width, and so does btop from Waybar's CPU and memory readouts, which needs 80 columns: more than half of a scaled laptop screen holds.
 - Slack, Thunderbird and Teams open on workspace 1. A rule can only target a named workspace, so workspace 1 is one, named "1": niri puts named workspaces first and keeps them even when empty, so the numbering stays 1, 2, 3 and `Super+1` reaches it.
-- Calculator, Settings, Calendar, the network connection editor, wdisplays and `nmtui` float.
+- Calculator, Settings, Calendar, the network connection editor and wdisplays float.
 - A workspace's only window sits in the middle of the screen.
 - Dialogs float on their own. Angry IP Scanner's (Java, through X11) float at a minimum of 460×340, since they otherwise open far too small for their contents.
 - Clicking a tray icon or notification of Slack, Discord or Telegram brings its window forward (`honor-xdg-activation-with-invalid-serial`), and only the focused window counts as active, so Electron apps (Slack, Teams, VS Code) don't hold back notifications (`deactivate-unfocused-windows`). Both are niri debug options, which may change between releases.
@@ -159,8 +162,6 @@ fuzzel, mako and swaylock have no include, so each of their theme files is a who
 - **Monitors:** `niri msg outputs` lists the connected ones. Add an `output` block for each, with its scale and position. Docked monitors are best matched by make, model and serial (`output "Dell Inc. DELL U2723QE ABC1234" { … }`), since connector names like `DP-6` can change between dock ports. niri applies a block whenever that monitor is plugged in, so docking and undocking need no extra tool. Closing the lid switches the laptop's own screen off (`switch-events` in `config.kdl`), so its windows and the bar move to the monitors; opening it switches the screen back on.
 - **Main bar's screen:** `~/.config/waybar/main-output`, which `Super+Shift+B` writes.
 - **Extra clocks:** one IANA time zone per line (`America/New_York`; `timedatectl list-timezones` lists them) in `~/.config/waybar/timezones` adds that zone to Waybar's clock. With extra zones set, the clock shows every zone with its own date, ordered west to east, and the tooltip lists them under the calendar.
-- **Temperature sensor:** Waybar reads Intel's `coretemp`. On an AMD machine, change `hwmon-name` in `.config/waybar/config.jsonc` to `k10temp`.
-
 ## Checking a change
 
 The config reloads as soon as it's saved, and a broken one is kept out: niri shows an error and keeps running on the last good config. `niri validate` checks it from a terminal, and `./install.sh --verify` includes the same check.
