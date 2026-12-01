@@ -1,0 +1,21 @@
+# The repo's own checks, as ./install.sh --verify runs them on a set-up
+# machine. shellcheck comes from the shellcheck-py package, as --setup
+# installs it.
+name: check
+on: push
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: install.sh parses
+        run: bash -n install.sh
+      - name: shellcheck on install.sh and the shell scripts in .local/bin
+        run: |
+          scripts=(install.sh)
+          for f in .local/bin/*; do
+            if head -1 "$f" | grep -qE '^#!.*(ba|/)sh'; then scripts+=("$f"); fi
+          done
+          pipx run --spec shellcheck-py shellcheck -S warning -f gcc "${scripts[@]}"
+      - name: the Claude Code settings base is JSON
+        run: jq empty .claude/settings.base.json
