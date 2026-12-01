@@ -3425,6 +3425,7 @@ theme_pointers() {
     pointers+=(
       "$DOTFILES/.config/niri/${stub}.kdl:$HOME/.config/niri/theme.kdl:niri theme → ${label}"
       "$DOTFILES/.config/waybar/${stub}.css:$HOME/.config/waybar/theme.css:Waybar theme → ${label}"
+      "$DOTFILES/.config/waybar/${stub}.jsonc:$HOME/.config/waybar/theme.jsonc:Waybar's themed icons → ${label}"
       "$DOTFILES/.config/fuzzel/${stub}.ini:$HOME/.config/fuzzel/fuzzel.ini:fuzzel theme → ${label}"
       "$DOTFILES/.config/mako/${stub}.conf:$HOME/.config/mako/config:mako theme → ${label}"
       "$DOTFILES/.config/swaylock/${stub}.conf:$HOME/.config/swaylock/config:swaylock theme → ${label}"
@@ -4474,6 +4475,7 @@ cmd_clean() {
     "$HOME/.config/yazi/theme.toml:$DOTFILES/.config/yazi/"
     "$HOME/.config/niri/theme.kdl:$DOTFILES/.config/niri/"
     "$HOME/.config/waybar/theme.css:$DOTFILES/.config/waybar/"
+    "$HOME/.config/waybar/theme.jsonc:$DOTFILES/.config/waybar/"
     "$HOME/.config/fuzzel/fuzzel.ini:$DOTFILES/.config/fuzzel/"
     "$HOME/.config/mako/config:$DOTFILES/.config/mako/"
     "$HOME/.config/swaylock/config:$DOTFILES/.config/swaylock/"

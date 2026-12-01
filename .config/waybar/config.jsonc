@@ -13,7 +13,7 @@
     {
         "name": "main",
         "output": "$WAYBAR_MAIN",
-        "include": ["~/.config/waybar/modules.jsonc"],
+        "include": ["~/.config/waybar/modules.jsonc", "~/.config/waybar/theme.jsonc"],
         "modules-left": ["niri/workspaces", "mpris"],
         "modules-center": ["custom/cast", "privacy", "custom/clock"],
         "modules-right": ["group/system", "tray", "group/connect", "group/screen", "group/sound", "group/power"]

@@ -55,8 +55,10 @@ dotfiles/
 │   │   └── {variant}.conf             # niri's lock screen colours
 │   ├── waybar/
 │   │   ├── config.jsonc               # the niri session's bar: workspaces, window, system readouts
+│   │   ├── modules.jsonc              # the module definitions and layout both bars include
 │   │   ├── style.css
-│   │   └── {variant}.css              # colour definitions; ~/.config/waybar/theme.css links to one
+│   │   ├── {variant}.css              # colour definitions; ~/.config/waybar/theme.css links to one
+│   │   └── {variant}.jsonc            # icon colours per theme (Slack's mention dot), linked from ~/.config/waybar/theme.jsonc
 │   ├── yazi/
 │   │   ├── keymap.toml                # Enter goes into a directory (smart-enter)
 │   │   ├── {variant}.toml             # the flavor each theme uses; ~/.config/yazi/theme.toml links to one
