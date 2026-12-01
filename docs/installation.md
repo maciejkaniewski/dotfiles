@@ -26,7 +26,7 @@ cd ~/dotfiles
 
 `--setup` adds the git-core PPA, runs `apt update && upgrade`, installs all tools listed below, sets Zsh as the default shell and Kitty as the default terminal, and sets up [serial port access](serial-ports.md). Safe to re-run — every step is skipped if already satisfied. Works from bash on a fresh machine. Log out and back in afterwards so the session starts with Zsh, then open Kitty. Tested from a fresh Ubuntu 26.04 install. Used daily on 24.04.
 
-`--setup` ends with the same checks `--verify` runs on its own. They exercise the tools rather than just looking for them on `PATH` — compile and run C and C++ with both gcc and clang, cross-compile a bare-metal Arm program and link it against newlib, drive `clangd`, build a throwaway CMake project with Ninja, confirm every tool is at its [pinned version](toolchain.md#pinned-tool-versions), scan for dangling symlinks, and check the theme's links point at the current theme. A failed check is an `✗` line and a non-zero exit, so a run can't report success over a broken toolchain. Needs no sudo.
+`--setup` ends with the same checks `--verify` runs on its own. They exercise the tools rather than just looking for them on `PATH` — compile and run C and C++ with both gcc and clang, cross-compile a bare-metal Arm program and link it against newlib, drive `clangd`, build a throwaway CMake project with Ninja, confirm every tool is at its [pinned version](toolchain.md#pinned-tool-versions), scan for dangling symlinks, check every config link (and the niri session's, where it is installed) still points at its repo file, and check the theme's links point at the current theme. A failed check is an `✗` line and a non-zero exit, so a run can't report success over a broken toolchain. Needs no sudo.
 
 At the end of `--setup` you are asked for your git name and email, which go into `~/.gitconfig.local`, and for a profile (personal or work), which copies the matching `~/.zshrc.local` and `~/.ssh/config.local` templates. The work profile adds an SSH block for machines on the local network. A `~/.zshrc.local` or `~/.ssh/config.local` you have edited is replaced only if you answer yes. None of these files is tracked in dotfiles — they stay machine-local.
 
@@ -78,6 +78,8 @@ At the end of `--setup` you are asked for your git name and email, which go into
 | [btop](https://github.com/aristocratos/btop) | latest | Interactive process and resource monitor (GitHub release, theme following the active theme picker, background left transparent) |
 | [jq](https://github.com/jqlang/jq) | latest | Command-line JSON processor, required by Claude Code status line (GitHub release) |
 | [Bitwarden CLI](https://bitwarden.com/help/cli/) | latest | `bw`, backs the git credential helper for HTTPS remotes — see [Bitwarden for git credentials](git.md#bitwarden-for-git-credentials) (GitHub release `cli-v*`, native zip — no Node needed) |
+
+All of these but gh and the Bitwarden CLI can be pinned in `versions` under their name in lowercase (`ripgrep=15.1.0`), and so can Ninja and StyLua below, as [Pinned tool versions](toolchain.md#pinned-tool-versions) describes.
 
 **Build toolchain**
 
@@ -171,6 +173,7 @@ These files are **not** tracked in dotfiles — they are machine-specific and ge
 | `~/.ssh/config.local` | SSH hosts for this machine (copied from a profile template), read before the shared `~/.ssh/config` — see [SSH](ssh.md) |
 | `~/.zprofile` | Gets one marked line from `install.sh` that puts `~/.local/bin` and kitty on the PATH of the desktop session, which starts through a zsh login shell and never reads `~/.zshrc`. The rest of the file is yours |
 | `~/.config/niri/local.kdl` | niri settings for this machine: the keyboard layout (`--niri` copies GNOME's) and monitor positions — see [niri](niri.md#this-machines-settings) |
+| `~/.config/gtk-4.0/session.css` | A link the repo's GTK 4 `gtk.css` imports. `--niri` makes it point at `/dev/null` when there is none yet. At each login niri points it at `frosted.css` and GNOME back at `/dev/null`, so `install.sh` never replaces one that exists |
 | `~/.claude/settings.json` | Claude Code settings: your model, effort, theme, permissions. A plain file, **not** a symlink: `install.sh` overlays the repo's stable `.claude/settings.base.json` (env, hooks, status line, plugins) onto it, so changing the model or theme never dirties the repo. Repo keys win. To change a hook, edit the base file and re-run `./install.sh`. The merge never removes anything. A key or permission rule deleted from `settings.base.json` stays in each machine's `settings.json` until you remove it there by hand |
 
 Never put `BW_SESSION` (the unlocked Bitwarden vault key) in either file — see [Bitwarden for git credentials](git.md#bitwarden-for-git-credentials).

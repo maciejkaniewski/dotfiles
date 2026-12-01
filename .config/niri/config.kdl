@@ -158,22 +158,17 @@ spawn-at-startup "wl-paste" "--watch" "cliphist" "store"
 // in its slider), fading in and out over an hour. .local/bin/night-light
 // keeps running to follow it; Waybar's moon button runs it too.
 spawn-at-startup "night-light" "--start"
+// GTK 4 apps see-through, with niri's blur behind them. GNOME points
+// session.css back at /dev/null (.config/autostart/dotfiles-gtk-solid.desktop).
+spawn-sh-at-startup "ln -sfn frosted.css ~/.config/gtk-4.0/session.css"
 // The wallpaper: the theme's glow (wallpapers/{variant}.svg) or one of its
 // family's blurred community ones (Super+Alt+W, .local/bin/wallpaper). The
-// theme picker links it and restarts swaybg on a switch. Blur behind kitty
-// shows it.
+// theme picker links it and restarts swaybg on a switch. Blur behind
+// see-through windows shows it.
 spawn-sh-at-startup "exec swaybg -m fill -i ~/.config/niri/wallpaper"
 // Lock after 10 minutes idle, screens off after 15, and lock before suspend.
 // .local/bin/lock-screen sets the lock screen's look in one place.
 spawn-sh-at-startup "exec swayidle -w timeout 600 lock-screen timeout 900 'niri msg action power-off-monitors' before-sleep lock-screen"
-
-// Closing the lid switches the laptop's own screen off, so its windows and the
-// bar move to the monitors; opening it switches the screen back on. Undocked,
-// closing the lid suspends as usual (logind) and the screen is back on waking.
-switch-events {
-    lid-close { spawn "sh" "-c" "for o in $(niri msg -j outputs | jq -r '.[].name | select(startswith(\"eDP\"))'); do niri msg output $o off; done"; }
-    lid-open  { spawn "sh" "-c" "for o in $(niri msg -j outputs | jq -r '.[].name | select(startswith(\"eDP\"))'); do niri msg output $o on; done"; }
-}
 
 window-rule {
     geometry-corner-radius 12
@@ -211,19 +206,11 @@ window-rule {
     }
 }
 
-// kitty's background is 85% opaque; blur what shows through it, like
-// blur-my-shell does under GNOME.
+// Blur what shows through any see-through window, such as kitty's 85%
+// background and libadwaita's in .config/gtk-4.0/frosted.css. An opaque window
+// looks the same. The default xray blur shows only the wallpaper, and tiles
+// never overlap anyway.
 window-rule {
-    match app-id="^kitty$"
-    background-effect {
-        blur true
-    }
-}
-
-// libadwaita apps are see-through too (.config/gtk-4.0/gtk.css); their app
-// IDs start with org.gnome.
-window-rule {
-    match app-id=r#"^org\.gnome\."#
     background-effect {
         blur true
     }

@@ -45,9 +45,9 @@
             "app_id<.*[Ff]irefox.*>": "󰈹",
             "app_id<.*([Cc]hrome|[Cc]hromium).*>": "",
             // Slack: a dot on its icon while anything is unread (its title starts
-            // with *), a red one for mentions (!). Slack sends no unread count
-            // outside Ubuntu's own dock, so there is no number to show.
-            "app_id<.*slack.*> title<!": "󰒱<span size='small' rise='5pt' foreground='#f38ba8'>●</span>",
+            // with *), and one in the theme's red for mentions (!), which comes
+            // from theme.jsonc. Slack sends no unread count outside Ubuntu's own
+            // dock, so there is no number to show.
             "app_id<.*slack.*> title<\\*": "󰒱<span size='small' rise='5pt'>●</span>",
             "app_id<.*slack.*> title<(?![*!])": "󰒱",
             "app_id<.*[Tt]hunderbird.*>": "󰇮",

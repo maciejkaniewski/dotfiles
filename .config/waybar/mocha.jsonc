@@ -1,0 +1,10 @@
+// Catppuccin Mocha's red for the Slack mention dot on its workspace icon. The theme
+// picker links ~/.config/waybar/theme.jsonc here, and the main bar includes it
+// beside modules.jsonc, which holds Slack's other icons.
+{
+    "niri/workspaces": {
+        "window-rewrite": {
+            "app_id<.*slack.*> title<!": "󰒱<span size='small' rise='5pt' foreground='#f38ba8'>●</span>"
+        }
+    }
+}

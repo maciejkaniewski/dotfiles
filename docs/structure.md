@@ -12,6 +12,7 @@ dotfiles/
 │       └── handover/                  # the handover skill, linked into ~/.claude/skills
 ├── .config/
 │   ├── autostart/                     # niri: GNOME autostarts it has no use for skipped (nm-applet, Snap's helper, calendar alarms, …); GNOME keeps its own
+│   │   └── dotfiles-gtk-solid.desktop # in GNOME, points session.css back at nothing, so GTK 4 windows stay solid
 │   ├── bat/
 │   │   ├── config.{variant}           # bat's theme per variant, linked from ~/.config/bat/config
 │   │   └── themes/                    # the Catppuccin .tmTheme files bat loads
@@ -37,7 +38,8 @@ dotfiles/
 │   │   ├── gtk.css                    # GTK 3 apps: imports colors.css, then fixes to adw-gtk3 (Files 42's path bar)
 │   │   └── {variant}.css              # GTK apps' colours (libadwaita and adw-gtk3); ~/.config/gtk-3.0/colors.css links to one
 │   ├── gtk-4.0/
-│   │   └── gtk.css                    # libadwaita apps: imports colors.css, frosted like kitty
+│   │   ├── gtk.css                    # libadwaita apps' colours from colors.css, then session.css (a machine-local link)
+│   │   └── frosted.css                # see-through libadwaita windows, which niri blurs behind, linked from session.css in niri
 │   ├── lazygit/
 │   │   ├── config.yml
 │   │   └── {variant}.yml              # Catppuccin/Gruvbox/Dracula theme per variant, merged via LG_CONFIG_FILE
@@ -53,8 +55,10 @@ dotfiles/
 │   │   └── {variant}.conf             # niri's lock screen colours
 │   ├── waybar/
 │   │   ├── config.jsonc               # the niri session's bar: workspaces, window, system readouts
+│   │   ├── modules.jsonc              # the module definitions and layout both bars include
 │   │   ├── style.css
-│   │   └── {variant}.css              # colour definitions; ~/.config/waybar/theme.css links to one
+│   │   ├── {variant}.css              # colour definitions; ~/.config/waybar/theme.css links to one
+│   │   └── {variant}.jsonc            # icon colours per theme (Slack's mention dot), linked from ~/.config/waybar/theme.jsonc
 │   ├── yazi/
 │   │   ├── keymap.toml                # Enter goes into a directory (smart-enter)
 │   │   ├── {variant}.toml             # the flavor each theme uses; ~/.config/yazi/theme.toml links to one

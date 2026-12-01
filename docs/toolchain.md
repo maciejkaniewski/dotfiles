@@ -17,7 +17,7 @@ The build toolchain is installed at exact versions, set in [`versions`](../versi
 
 Powerlevel10k and the five Oh My Zsh plugins (zsh-autosuggestions, zsh-syntax-highlighting, fzf-tab, fzf-git, zsh-bat) are pinned in the same file, by commit.
 
-`--setup` installs each one at exactly that version, moving down as well as up, and `--verify` fails when one has drifted. To change one on a single machine, put the same `key=version` line in `~/.config/dotfiles/versions` (untracked) and re-run `./install.sh --setup`. `latest` tracks upstream instead. Tools not in the file always track the newest release.
+`--setup` installs each one at exactly that version, moving down as well as up, and `--verify` fails when one has drifted. A new CMake or Arm toolchain unpacks beside the one in use, which is swapped out only once the new tree is complete. To change one on a single machine, put the same `key=version` line in `~/.config/dotfiles/versions` (untracked) and re-run `./install.sh --setup`. `latest` tracks upstream instead. The command-line tools `--setup` takes from GitHub and GitLab releases (bat, delta, difftastic, fzf, eza, ripgrep, fd, zoxide, direnv, just, dust, duf, yazi, btop, jq, lazygit, glab, Ninja and StyLua) take a pin the same way, under their name in lowercase (`ripgrep=15.1.0`). Tools not in the file always track the newest release.
 
 ## Choosing an LLVM version
 

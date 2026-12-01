@@ -1,0 +1,25 @@
+/* See-through libadwaita windows, imported through session.css only in niri,
+   which blurs what's behind them. GNOME links session.css to /dev/null, since
+   it has no blur and the windows behind would show sharp. */
+
+/* Only the window's own background and the sidebar's are see-through. The
+   named colours stay solid: libadwaita mixes them into others, so a
+   see-through view colour would make switch knobs see-through too. Menus and
+   dialogs stay solid. */
+window.background {
+    background-color: alpha(@window_bg_color, 0.7);
+}
+.sidebar-pane {
+    background-color: alpha(@sidebar_bg_color, 0.5);
+}
+
+/* In a narrow window Files' sidebar slides over the files. Dim them almost
+   away behind it, or they'd show through. */
+overlay-split-view > dimming {
+    background-color: alpha(@window_bg_color, 0.9);
+}
+
+/* Files paints its whole content pane as a view on top of the window. */
+window.nautilus-window .view {
+    background-color: transparent;
+}
