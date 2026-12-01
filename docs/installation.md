@@ -12,6 +12,7 @@ cd ~/dotfiles
 | Flag | Description |
 |---|---|
 | _(none)_ | Create dotfile symlinks |
+| `--link` | The same as no flag |
 | `-s`, `--setup` | Full system bootstrap — packages, tools, shell, fonts, symlinks. It first asks whether to add the niri tiling session too (default no) |
 | `-c`, `--clean` | Remove all dotfile symlinks |
 | `-v`, `--verify` | Check the installed toolchain actually works |
@@ -19,6 +20,8 @@ cd ~/dotfiles
 | `--identity` | Set your git name and email, and pick the personal or work profile (`~/.zshrc.local`, `~/.ssh/config.local`), and nothing else |
 | `--niri` | Add the [niri](niri.md) tiling session to the login screen, beside GNOME: builds niri, xwayland-satellite and Waybar, installs the session's tools from apt, links its configs. The same as answering yes to `--setup`'s question, for a machine that's already set up. Once installed, `--setup` keeps it at the pinned versions without asking |
 | `--llvm [version]` | Show or change which LLVM/Clang version the toolchain runs on this machine — see [Choosing an LLVM version](toolchain.md#choosing-an-llvm-version) |
+| `--ser2net` | Build the newest ser2net and gensio from source for `ports share`, and nothing else |
+| `--login-bg` | Put the current wallpaper behind the login screen after you change it, and nothing else |
 | `-h`, `--help` | Show usage |
 
 `--setup` adds the git-core PPA, runs `apt update && upgrade`, installs all tools listed below, sets Zsh as the default shell and Kitty as the default terminal, and sets up [serial port access](serial-ports.md). Safe to re-run — every step is skipped if already satisfied. Works from bash on a fresh machine; log out and back in afterwards so the session starts with Zsh, then open Kitty. Tested from a fresh Ubuntu 26.04 install; used daily on 24.04.
@@ -168,7 +171,7 @@ These files are **not** tracked in dotfiles — they are machine-specific and ge
 | `~/.ssh/config.local` | SSH hosts for this machine (copied from a profile template), read before the shared `~/.ssh/config` — see [SSH](ssh.md) |
 | `~/.zprofile` | Gets one marked line from `install.sh` that puts `~/.local/bin` and kitty on the PATH of the desktop session, which starts through a zsh login shell and never reads `~/.zshrc`. The rest of the file is yours |
 | `~/.config/niri/local.kdl` | niri settings for this machine: the keyboard layout (`--niri` copies GNOME's) and monitor positions — see [niri](niri.md#this-machines-settings) |
-| `~/.claude/settings.json` | Claude Code settings: your model, effort, theme, permissions. A plain file, **not** a symlink: `install.sh` overlays the repo's stable `.claude/settings.base.json` (env, hooks, status line, plugins) onto it, so changing the model or theme never dirties the repo. Repo keys win; to change a hook, edit the base file and re-run `./install.sh` |
+| `~/.claude/settings.json` | Claude Code settings: your model, effort, theme, permissions. A plain file, **not** a symlink: `install.sh` overlays the repo's stable `.claude/settings.base.json` (env, hooks, status line, plugins) onto it, so changing the model or theme never dirties the repo. Repo keys win; to change a hook, edit the base file and re-run `./install.sh`. The merge never removes anything. A key or permission rule deleted from `settings.base.json` stays in each machine's `settings.json` until you remove it there by hand |
 
 Never put `BW_SESSION` (the unlocked Bitwarden vault key) in either file — see [Bitwarden for git credentials](git.md#bitwarden-for-git-credentials).
 

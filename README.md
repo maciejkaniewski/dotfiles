@@ -50,6 +50,8 @@ Then log out and back in, so the session starts with zsh, and open kitty. Near t
 | `./install.sh --identity` | Set your git name and email, and the personal or work profile |
 | `./install.sh --niri` | Add the niri tiling session to the login screen (`--setup` also offers it) |
 | `./install.sh --llvm [version]` | Show or change the LLVM version |
+| `./install.sh --ser2net` | Build ser2net and gensio from source, for `ports share` |
+| `./install.sh --login-bg` | Put the current wallpaper behind the login screen |
 | `./install.sh -c` | Remove the config symlinks |
 
 ## Documentation

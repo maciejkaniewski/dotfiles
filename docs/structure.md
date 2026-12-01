@@ -3,13 +3,18 @@
 ```
 dotfiles/
 ├── .claude/
+│   ├── CLAUDE.md                      # global instructions, linked to ~/.claude/CLAUDE.md
 │   ├── settings.base.json             # stable part of ~/.claude/settings.json, merged in by install.sh
+│   ├── handover-notice.sh             # SessionStart hook — says a HANDOVER.md is waiting
 │   ├── nvim-checktime.sh              # PostToolUse hook — tells running nvim to reload files Claude wrote
-│   └── statusline-git.sh
+│   ├── statusline-git.sh
+│   └── skills/
+│       └── handover/                  # the handover skill, linked into ~/.claude/skills
 ├── .config/
 │   ├── autostart/                     # niri: GNOME autostarts it has no use for skipped (nm-applet, Snap's helper, calendar alarms, …); GNOME keeps its own
 │   ├── bat/
-│   │   └── config
+│   │   ├── config.{variant}           # bat's theme per variant, linked from ~/.config/bat/config
+│   │   └── themes/                    # the Catppuccin .tmTheme files bat loads
 │   ├── btop/
 │   │   └── themes/
 │   │       └── {variant}.theme        # Catppuccin/Gruvbox/Dracula theme per variant
@@ -22,7 +27,10 @@ dotfiles/
 │   ├── kitty/
 │   │   ├── kitty.conf
 │   │   ├── ssh.conf                   # kitten ssh: no shared connections to local-network machines
-│   │   └── tab_bar.py
+│   │   ├── tab_bar.py
+│   │   └── {variant}.conf             # colours per theme, linked from ~/.config/kitty/current-theme.conf
+│   ├── fzf/
+│   │   └── {variant}.sh               # fzf's colours per theme, linked from ~/.config/fzf/active.sh
 │   ├── fuzzel/
 │   │   └── {variant}.ini              # niri's launcher, one whole config per theme (fuzzel has no include)
 │   ├── gtk-3.0/
@@ -97,17 +105,22 @@ dotfiles/
 │   ├── bin/
 │   │   ├── git-credential-bw          # git credential helper — HTTPS logins from the Bitwarden vault
 │   │   ├── ports                      # list / watch USB serial ports, share one on the network
+│   │   ├── bluetooth-menu             # niri: paired Bluetooth devices in fuzzel, from Waybar's Bluetooth icon
 │   │   ├── column-width               # niri: Super+= / Super+- widen or narrow the column by 10%, capped at full width
 │   │   ├── battery-notify             # niri: low-battery warnings, power-saver at 20%
+│   │   ├── launcher-icons             # niri: PNG copies of launcher icons fuzzel can't draw (XPM, ICO)
 │   │   ├── lock-screen                # niri: swaylock-effects, clock and second time zone over the wallpaper (PNG-cached)
+│   │   ├── night-light                # niri: warmer screen colours on a schedule or by hand, through wl-gammarelay-rs
 │   │   ├── osd                        # niri: volume / brightness keys, with a level pop-up
 │   │   ├── power-menu                 # niri: lock / suspend / log out / reboot / shut down, in fuzzel
+│   │   ├── sound-output               # niri: pick where sound plays, in fuzzel, from Waybar's volume
 │   │   ├── waybar-calendar            # niri: Waybar's date and time, with a Monday-first calendar tooltip
 │   │   ├── wallpaper                  # niri: cycle the theme's wallpapers (Super+Alt+W); --fetch blurs the community ones
 │   │   ├── waybar-cast                # niri: Waybar's red pill while the screen is shared or recorded
 │   │   ├── waybar-io                  # niri: Waybar's disk readout, network speed in its tooltip
 │   │   ├── waybar-launch              # niri: Waybar with the full bar on one screen, slim ones elsewhere
 │   │   ├── waybar-thermal             # niri: Waybar's CPU temperature and fan speed
+│   │   ├── wifi-menu                  # niri: nearby Wi-Fi networks in fuzzel, from Waybar's Wi-Fi icon
 │   │   └── xclip                      # niri: answers xclip from the Wayland clipboard
 │   └── share/
 │       └── gtksourceview-4/
@@ -149,7 +162,8 @@ dotfiles/
 │   └── themes/
 │       └── {variant}/                 # one Plymouth theme per theme; --setup / --theme copy it, with GRUB's background, to /usr/share/plymouth/themes/dotfiles
 ├── patches/
-│   └── swaylock-effects/             # applied by --niri before building: second-time-zone adds the lock screen's extra clock
+│   ├── swaylock-effects/             # applied by --niri before building: second-time-zone adds the lock screen's extra clock
+│   └── waybar/                       # applied by --niri before building, so a stopped player hides the media module (22.04/ only on Ubuntu 22.04)
 ├── usr/                               # copied to / by --setup alongside 99-amd-epp.rules
 │   ├── lib/systemd/system-sleep/
 │   │   └── set-epp                    # re-applies EPP after resume
