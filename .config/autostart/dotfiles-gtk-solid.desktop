@@ -1,0 +1,9 @@
+# GTK 4 apps solid in GNOME, which has no blur behind see-through windows.
+# niri links ~/.config/gtk-4.0/session.css to frosted.css at login, and this
+# points it back at nothing (.config/gtk-4.0/gtk.css).
+[Desktop Entry]
+Type=Application
+Name=Solid GTK 4 windows
+Exec=sh -c "ln -sfn /dev/null \\$HOME/.config/gtk-4.0/session.css"
+NoDisplay=true
+OnlyShowIn=GNOME;

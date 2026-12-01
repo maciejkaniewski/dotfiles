@@ -158,6 +158,9 @@ spawn-at-startup "wl-paste" "--watch" "cliphist" "store"
 // in its slider), fading in and out over an hour. .local/bin/night-light
 // keeps running to follow it; Waybar's moon button runs it too.
 spawn-at-startup "night-light" "--start"
+// GTK 4 apps see-through, with niri's blur behind them. GNOME points
+// session.css back at /dev/null (.config/autostart/dotfiles-gtk-solid.desktop).
+spawn-sh-at-startup "ln -sfn frosted.css ~/.config/gtk-4.0/session.css"
 // The wallpaper: the theme's glow (wallpapers/{variant}.svg) or one of its
 // family's blurred community ones (Super+Alt+W, .local/bin/wallpaper). The
 // theme picker links it and restarts swaybg on a switch. Blur behind
