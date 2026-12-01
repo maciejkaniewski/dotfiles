@@ -1,7 +1,7 @@
 #!/bin/bash
-# SessionStart hook. Tells a new, resumed, cleared or compacted session that a HANDOVER.md is
-# waiting, so the file needs no pointer in memory. Outside a repo it lists the recent ones in
-# ~/Workbench instead.
+# SessionStart hook. Tells a new or cleared session that a HANDOVER.md is waiting, so the file
+# needs no pointer in memory. Outside a repo it lists the recent ones in ~/Workbench instead.
+# Its matcher skips resume and compact, where the session is often the one that wrote it.
 cwd=$(jq -r '.cwd // empty' 2>/dev/null)
 cwd=${cwd:-$PWD}
 

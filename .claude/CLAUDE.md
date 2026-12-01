@@ -17,7 +17,10 @@ be loaded next time, and say where you put them.
   in `~/.claude/rules/work/` (a private repo).
 - A team convention (README shape, commits, issue writing, CI) → propose a change to the team
   skill that covers it, as a diff. Never edit a team skill unasked.
-- A hard "never" → a deny/ask rule in `~/.claude/settings.json`.
+- A hard "never" → a deny/ask rule. A generic one goes in `~/dotfiles/.claude/settings.base.json`,
+  a work one in `settings.work.json` beside the work rules. Then re-run what merges that file
+  (`~/dotfiles/install.sh` or the private repo's `link.sh`). An edit straight to
+  `~/.claude/settings.json` stays on one machine and in no repo.
 - Only a fact about this one repo → project memory, or the repo's own `.claude/` if everyone who
   works in it needs it.
 
