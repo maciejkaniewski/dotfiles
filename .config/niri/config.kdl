@@ -160,8 +160,8 @@ spawn-at-startup "wl-paste" "--watch" "cliphist" "store"
 spawn-at-startup "night-light" "--start"
 // The wallpaper: the theme's glow (wallpapers/{variant}.svg) or one of its
 // family's blurred community ones (Super+Alt+W, .local/bin/wallpaper). The
-// theme picker links it and restarts swaybg on a switch. Blur behind kitty
-// shows it.
+// theme picker links it and restarts swaybg on a switch. Blur behind
+// see-through windows shows it.
 spawn-sh-at-startup "exec swaybg -m fill -i ~/.config/niri/wallpaper"
 // Lock after 10 minutes idle, screens off after 15, and lock before suspend.
 // .local/bin/lock-screen sets the lock screen's look in one place.
@@ -211,19 +211,11 @@ window-rule {
     }
 }
 
-// kitty's background is 85% opaque; blur what shows through it, like
-// blur-my-shell does under GNOME.
+// Blur what shows through any see-through window, such as kitty's 85%
+// background and libadwaita's in .config/gtk-4.0/frosted.css. An opaque window
+// looks the same. The default xray blur shows only the wallpaper, and tiles
+// never overlap anyway.
 window-rule {
-    match app-id="^kitty$"
-    background-effect {
-        blur true
-    }
-}
-
-// libadwaita apps are see-through too (.config/gtk-4.0/gtk.css); their app
-// IDs start with org.gnome.
-window-rule {
-    match app-id=r#"^org\.gnome\."#
     background-effect {
         blur true
     }
