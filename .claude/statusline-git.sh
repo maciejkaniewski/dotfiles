@@ -24,7 +24,8 @@ FIVE_H_RESET=${F[7]}
 SEVEN_D=${F[8]}
 
 NOW=$(date +%s)
-CACHE_FILE="/tmp/statusline-git-cache-$SESSION_ID"
+# The runtime dir is cleared at logout, so one cache file per session doesn't pile up.
+CACHE_FILE="${XDG_RUNTIME_DIR:-/tmp}/statusline-git-cache-$SESSION_ID"
 CACHE_MAX_AGE=5  # seconds
 
 cache_is_stale() {
@@ -53,7 +54,8 @@ if cache_is_stale; then
             "u "*) MODIFIED=$((MODIFIED + 1)) ;;
             "? "*) UNTRACKED=$((UNTRACKED + 1)) ;;
         esac
-    done < <(git status --porcelain=v2 --branch 2>/dev/null)
+    # -C: the session's directory follows cd, this script's cwd doesn't.
+    done < <(git -C "$DIR" status --porcelain=v2 --branch 2>/dev/null)
     echo "$BRANCH|$STAGED|$MODIFIED|$UNTRACKED|$AHEAD|$BEHIND" > "$CACHE_FILE"
 fi
 
