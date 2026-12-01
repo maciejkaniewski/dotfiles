@@ -14,7 +14,9 @@ bat=${BATTERY_DIR:-${bats[0]}}
 interval=${BATTERY_INTERVAL:-60}
 [[ -r $bat/capacity ]] || exit 0
 
-exec 9>"${XDG_RUNTIME_DIR:-/tmp}/battery-notify.lock"
+# One lock per niri, so a copy left from the last login, which runs until its
+# next check, doesn't keep this login's from starting.
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/battery-notify${NIRI_SOCKET:+.${NIRI_SOCKET##*/}}.lock"
 flock -n 9 || exit 0
 
 # last: the lowest level warned about since the charger was last plugged in.
@@ -42,8 +44,7 @@ while :; do
         last=100 saved_profile=""
     fi
     sleep "$interval"
-    # What niri starts belongs to systemd --user, which outlives a logout, and
-    # the next login's copy would find this one and quit: stop once the niri
-    # that started this is gone, its socket with it.
+    # What niri starts belongs to systemd --user, which outlives a logout. Stop
+    # once the niri that started this is gone, its socket with it.
     [[ -n $NIRI_SOCKET && ! -S $NIRI_SOCKET ]] && exit 0
 done

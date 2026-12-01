@@ -58,8 +58,8 @@ case "$1 $2" in
     "volume down")     pactl set-sink-volume @DEFAULT_SINK@ -5% ;;
     "volume mute")     pactl set-sink-mute @DEFAULT_SINK@ toggle ;;
     "mic mute")        pactl set-source-mute @DEFAULT_SOURCE@ toggle ;;
-    "brightness up")   backlight 10 ;;
-    "brightness down") backlight -10 ;;
+    "brightness up")   backlight 10 || exit 1 ;;
+    "brightness down") backlight -10 || exit 1 ;;
     *) echo "usage: osd volume up|down|mute | mic mute | brightness up|down" >&2; exit 2 ;;
 esac
 

@@ -140,6 +140,8 @@ case $family in
     gruvbox)    stub="gruvbox-$variant" ;;
     *)          stub=$family ;;
 esac
+# Mocha before any theme is picked, as install.sh does.
+stub=${stub:-mocha}
 
 if [[ $1 == --fetch ]]; then
     fetch "$stub"
