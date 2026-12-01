@@ -402,6 +402,7 @@ tool_installed_version() {
     cmake) command_exists cmake && v=$(cmake --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+') ;;
     ninja) command_exists ninja && v=$(ninja --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+') ;;
     uv)    command_exists uv && v=$(uv --version 2>/dev/null | awk '{print $2}') ;;
+    ruff)  command_exists ruff && v=$(ruff --version 2>/dev/null | awk '{print $2}') ;;
     clang) command_exists clang && v=$(clang -dumpversion 2>/dev/null | cut -d. -f1) ;;
   esac
   printf '%s' "${v,,}"
@@ -488,6 +489,7 @@ LINKS=(
   "Neovim|$DOTFILES/.config/nvim/lazy-lock.json:$HOME/.config/nvim/lazy-lock.json"
   "Neovim|$DOTFILES/.config/nvim/stylua.toml:$HOME/.config/nvim/stylua.toml"
   "Neovim|$DOTFILES/.config/nvim/lua:$HOME/.config/nvim/lua"
+  "Neovim|$DOTFILES/.config/nvim/after:$HOME/.config/nvim/after"
   "Claude|$DOTFILES/.claude/statusline-git.sh:$HOME/.claude/statusline-git.sh"
   "Claude|$DOTFILES/.claude/nvim-checktime.sh:$HOME/.claude/nvim-checktime.sh"
   "Claude|$DOTFILES/.claude/CLAUDE.md:$HOME/.claude/CLAUDE.md"
@@ -1268,7 +1270,14 @@ llvm_ensure_tinfo5() {
 # repository for the release is added first. Its packages have the same names.
 install_clang_compiler() {
   local major; major=$(tool_pin clang)
-  [[ -n "$major" ]] || return 0
+  if [[ -z "$major" ]]; then
+    # Without a pin /opt/llvm's clang applies, so drop links an earlier pin made.
+    [[ "$(readlink /usr/local/bin/clang)" == /usr/bin/clang-* ]] || return 0
+    sudo rm -f /usr/local/bin/clang /usr/local/bin/clang++ && llvm_link_tools \
+      && log_ok "clang and clang++ → /opt/llvm (no clang= pin)" \
+      || log_error "clang" "could not relink clang and clang++ to /opt/llvm"
+    return
+  fi
   apt_has_candidate "clang-$major" || add_llvm_apt_repo "$major" || return
   local pkg
   for pkg in "clang-$major" "libclang-$major-dev"; do
@@ -4286,7 +4295,7 @@ verify_versions() {
   # A pin that isn't what's installed means a build here no longer matches
   # the other machines. LLVM's pin is checked in verify_clang_tools.
   local key pin have off=""
-  for key in arm-gcc cmake ninja uv clang; do
+  for key in arm-gcc cmake ninja uv clang ruff; do
     pin=$(tool_pin "$key"); [[ -n "$pin" ]] || continue
     have=$(tool_installed_version "$key")
     [[ "$have" == "$pin" ]] || off+="$key ${have:-missing} (pinned $pin), "
