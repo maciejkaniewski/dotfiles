@@ -4004,6 +4004,28 @@ verify_symlinks() {
   echo 'no dangling links in ~/.local/bin, /usr/local/bin or /opt'
 }
 
+# Every LINKS link, and NIRI_LINKS' where niri is installed, points at its repo
+# file. make_link keeps a file it was told not to replace, an entry added by a
+# pull is missing until the next run, and niri's spawn-at-startup of a missing
+# script fails silently.
+verify_links() {
+  local entry section_l src dst n=0 bad="" fix=() main=false niri=false
+  local -a entries=("${LINKS[@]}")
+  [[ -x "$NIRI_BIN" ]] && entries+=("${NIRI_LINKS[@]}")
+  for entry in "${entries[@]}"; do
+    link_parts "$entry" section_l src dst
+    n=$(( n + 1 ))
+    [[ "$(readlink "$dst")" == "$src" ]] && continue
+    if [[ -e "$dst" || -L "$dst" ]]; then bad+="${dst/#$HOME/\~} (not the repo's link), "
+    else bad+="${dst/#$HOME/\~} (missing), "; fi
+    if [[ "$section_l" == niri ]]; then niri=true; else main=true; fi
+  done
+  [[ $main == true ]] && fix+=("./install.sh")
+  [[ $niri == true ]] && fix+=("./install.sh --niri")
+  [[ -z "$bad" ]] || { echo "${bad%, } — run $(IFS=,; echo "${fix[*]}" | sed 's/,/ and /')"; return 1; }
+  echo "$n links point into the repo"
+}
+
 # Only --theme (or --link) makes the theme's links, so a pull that adds one
 # leaves it missing here until then.
 verify_theme_links() {
@@ -4083,14 +4105,6 @@ verify_niri() {
       || { echo "niri doesn't load its libinput from $NIRI_DEPS (run --niri)"; return 1; }
     versions+="22.04 builds in $NIRI_DEPS, "
   fi
-  # A script or config added to NIRI_LINKS since the last --niri isn't linked
-  # yet, and niri's spawn-at-startup of a missing script fails silently.
-  local entry section_l src dst missing=""
-  for entry in "${NIRI_LINKS[@]}"; do
-    link_parts "$entry" section_l src dst
-    [[ "$(readlink "$dst")" == "$src" ]] || missing+="${dst/#$HOME/\~} "
-  done
-  [[ -z "$missing" ]] || { echo "not linked: ${missing% } (run --niri)"; return 1; }
   "$NIRI_BIN" validate &>/dev/null || { echo ".config/niri/config.kdl does not parse (niri validate)"; return 1; }
   echo "${versions%, }; config valid"
 }
@@ -4191,6 +4205,7 @@ verify_install() {
   vcheck "CLI tools"         verify_cli_tools
   vcheck "zsh plugins"       verify_zsh_plugins
   vcheck "symlinks"          verify_symlinks
+  vcheck "dotfile links"     verify_links
   vcheck "theme links"       verify_theme_links
   vcheck "serial ports"      verify_serial_access
   vcheck "ser2net"           verify_ser2net
