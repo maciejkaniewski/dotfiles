@@ -345,8 +345,9 @@ binds {
     Ctrl+Alt+Delete hotkey-overlay-title="Power menu" { spawn "power-menu"; }
     Mod+N hotkey-overlay-title="Bring back the last notification" { spawn "makoctl" "restore"; }
     Mod+Shift+N hotkey-overlay-title="Dismiss all notifications" { spawn "makoctl" "dismiss" "--all"; }
-    // Picking an entry copies it back to the clipboard; paste with Ctrl+V.
-    Mod+Shift+C hotkey-overlay-title="Clipboard history" { spawn-sh "cliphist list | fuzzel --dmenu | cliphist decode | wl-copy"; }
+    // Picking an entry copies it back to the clipboard. On Esc wl-copy mustn't
+    // run, or it would replace the clipboard with nothing.
+    Mod+Shift+C hotkey-overlay-title="Clipboard history" { spawn-sh r#"sel=$(cliphist list | fuzzel --dmenu) && printf '%s' "$sel" | cliphist decode | wl-copy"#; }
     // GNOME's Settings app, for Wi-Fi, Bluetooth and sound. Its Displays page
     // needs GNOME itself; monitors are set in local.kdl.
     Mod+Comma hotkey-overlay-title="Settings" { spawn-sh "XDG_CURRENT_DESKTOP=GNOME gnome-control-center"; }
