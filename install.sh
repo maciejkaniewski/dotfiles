@@ -2627,7 +2627,8 @@ XWS_STAMP=/usr/local/share/dotfiles/xwayland-satellite.version
 # swaylock-effects is patched (patches/swaylock-effects/), and only a build
 # that applied the patches writes this, so an unpatched one gets rebuilt.
 SLE_STAMP=/usr/local/share/dotfiles/swaylock-effects.version
-# Waybar likewise (patches/waybar/, and patches/waybar/22.04/ there).
+# Waybar likewise (patches/waybar/, and patches/waybar/22.04/ there), and its
+# meson options too.
 WAYBAR_STAMP=/usr/local/share/dotfiles/waybar.version
 
 # Newest release tag of GitHub repo $1, without a leading v. github_latest only
@@ -2647,9 +2648,17 @@ waybar_patches() {
   printf '%s\n' "$DOTFILES"/patches/waybar/*.patch
   niri_old_ubuntu && printf '%s\n' "$DOTFILES"/patches/waybar/22.04/*.patch
 }
-waybar_patch_hash() {
+# Waybar's meson options. rfkill is off unless enabled, and the Bluetooth
+# module needs it to tell a switched-off adapter (format-disabled).
+waybar_options() {
+  printf '%s\n' --buildtype=release -Ddefault_library=static -Dman-pages=disabled -Dtests=disabled -Drfkill=enabled
+  niri_old_ubuntu && echo --force-fallback-for=fmt,spdlog
+}
+# The short hash of the patches and the options, for the stamp. A change to
+# either rebuilds Waybar like a version bump would.
+waybar_build_hash() {
   local patches; mapfile -t patches < <(waybar_patches)
-  cat "${patches[@]}" | sha256sum | cut -c1-12
+  { cat "${patches[@]}"; waybar_options; } | sha256sum | cut -c1-12
 }
 
 niri_installed_version() {
@@ -2661,7 +2670,7 @@ niri_installed_version() {
     waybar)             [[ -x /usr/local/bin/waybar && -f "$WAYBAR_STAMP" ]] || return 0
                         ldd /usr/local/bin/waybar | grep -q libplayerctl || return 0
                         local wv wh; read -r wv wh < "$WAYBAR_STAMP"
-                        [[ "$wh" == "$(waybar_patch_hash)" ]] && echo "$wv" ;;
+                        [[ "$wh" == "$(waybar_build_hash)" ]] && echo "$wv" ;;
     xwayland-satellite) [[ -x /usr/local/bin/xwayland-satellite && -f "$XWS_STAMP" ]] && cat "$XWS_STAMP" ;;
     adw-gtk3)           [[ -f "$ADW_GTK3_DIR/adw-gtk3-dark/dotfiles.version" ]] && cat "$ADW_GTK3_DIR/adw-gtk3-dark/dotfiles.version" ;;
     # The stamp also records which patches the build applied, so changing a
@@ -2733,19 +2742,17 @@ xws_build_install() {
 # in patches/waybar/22.04/ for gcc 11. The patches in patches/waybar/ apply
 # everywhere.
 waybar_build_install() {
-  local version="$1" patch extra=() pc=""
+  local version="$1" patch opts pc=""
   while read -r patch; do
     git apply "$patch" || return 1
   done < <(waybar_patches)
-  if niri_old_ubuntu; then
-    extra=("--force-fallback-for=fmt,spdlog"); pc="$NIRI_DEPS/share/pkgconfig"
-  fi
-  PKG_CONFIG_PATH="$pc" meson setup build --prefix=/usr/local --buildtype=release -Ddefault_library=static \
-      -Dman-pages=disabled -Dtests=disabled "${extra[@]}" \
+  mapfile -t opts < <(waybar_options)
+  niri_old_ubuntu && pc="$NIRI_DEPS/share/pkgconfig"
+  PKG_CONFIG_PATH="$pc" meson setup build --prefix=/usr/local "${opts[@]}" \
     && ninja -C build \
     && sudo install -m 755 build/waybar /usr/local/bin/ \
     && sudo install -Dm 644 /dev/null "$WAYBAR_STAMP" \
-    && printf '%s %s\n' "$version" "$(waybar_patch_hash)" | sudo tee "$WAYBAR_STAMP" >/dev/null
+    && printf '%s %s\n' "$version" "$(waybar_build_hash)" | sudo tee "$WAYBAR_STAMP" >/dev/null
 }
 
 # swaylock-effects: swaylock plus a clock (and effects we don't use), for
@@ -4089,7 +4096,8 @@ verify_niri() {
   local key v versions=""
   for key in niri xwayland-satellite waybar swaylock-effects adw-gtk3; do
     v=$(niri_installed_version "$key")
-    [[ -n "$v" ]] || { echo "$key missing (run --niri)"; return 1; }
+    # A build from older patches or options counts as not installed.
+    [[ -n "$v" ]] || { echo "$key missing or out of date (run --niri)"; return 1; }
     versions+="$key $v, "
   done
   for key in "${NIRI_CRATES[@]}"; do
