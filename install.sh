@@ -2608,6 +2608,8 @@ install_zram() {
   else
     log_skip "zram swap ($(awk '$1 ~ /zram/ { printf "%.1fG", $3/1048576 }' /proc/swaps) zstd)"
   fi
+  # swappiness 150 suits swap in RAM only. On a disk swapfile it would thrash.
+  grep -q '^/dev/zram' /proc/swaps || return 0
   install_root_file etc/sysctl.d/99-zram.conf 644
   [[ $? == 0 ]] && { sudo sysctl -q -p /etc/sysctl.d/99-zram.conf \
     || log_error "sysctl" "could not apply 99-zram.conf"; }
@@ -2635,17 +2637,26 @@ install_firewall() {
   if grep -qx 'ENABLED=yes' /etc/ufw/ufw.conf 2>/dev/null; then
     log_skip "firewall (ufw on; its rules are left as they are)"
   else
-    local ssh=""
-    pkg_installed openssh-server && { sudo ufw allow OpenSSH >/dev/null; ssh=", SSH allowed"; }
+    local ssh="" p
+    local -a open=()
+    # 22 for a server systemd starts on the first connection, and the ports a
+    # running sshd listens on, which needn't be 22.
+    pkg_installed openssh-server && sudo ufw allow OpenSSH >/dev/null && open+=(22)
+    while read -r p; do
+      [[ " ${open[*]} " == *" $p "* ]] || { sudo ufw allow "$p/tcp" >/dev/null && open+=("$p"); }
+    done < <(sudo ss -tlnpH 2>/dev/null | awk '/"sshd"/ { sub(/.*:/, "", $4); print $4 }' | sort -u)
+    (( ${#open[@]} )) && ssh=", SSH allowed on port $(IFS=,; echo "${open[*]}")"
     sudo ufw default deny incoming >/dev/null && sudo ufw default allow outgoing >/dev/null \
       && sudo ufw --force enable >/dev/null \
       && log_ok "firewall on: incoming blocked, outgoing allowed${ssh}" \
       || { log_error "ufw" "could not enable — run manually: sudo ufw enable"; return; }
     # Listeners the firewall now hides from the network, so a missing one is
     # no surprise. ser2net is left out: its ports are opened just below.
+    # Matched by port, not name, so an sshd whose port stayed closed still shows.
     local blocked
-    blocked=$(sudo ss -tlnpH 2>/dev/null | awk '$4 !~ /^(127\.|\[::1\])/' \
-      | grep -oP 'users:\(\("\K[^"]+' | grep -vx -e ser2net -e sshd | sort -u | paste -sd, -)
+    blocked=$(sudo ss -tlnpH 2>/dev/null \
+      | awk -v open=" ${open[*]} " '$4 !~ /^(127\.|\[::1\])/ { p = $4; sub(/.*:/, "", p); if (!index(open, " " p " ")) print }' \
+      | grep -oP 'users:\(\("\K[^"]+' | grep -vx ser2net | sort -u | paste -sd, -)
     [[ -n "$blocked" ]] && log_warn "now unreachable from the network: $blocked (sudo ufw allow PORT to open one)"
   fi
   "$DOTFILES/.local/bin/ports" firewall
