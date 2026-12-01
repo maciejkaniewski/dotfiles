@@ -447,8 +447,11 @@ remove_mason() {
 # redirects the command's stdout/stderr but leaves stdin on the real
 # terminal, that dialog fights the spinner for the tty and can leave it in a
 # corrupted, jumbled-output state.
+# confold keeps a conffile edited here (zramswap) instead of stopping at dpkg's
+# prompt, which nothing can answer under run_spin.
 apt_get() {
-  sudo env "DEBIAN_FRONTEND=noninteractive" "NEEDRESTART_MODE=a" apt-get "$@"
+  sudo env "DEBIAN_FRONTEND=noninteractive" "NEEDRESTART_MODE=a" apt-get \
+    -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"
 }
 
 # ── Release architecture ─────────────────────────────────────────────────────────
@@ -2709,36 +2712,42 @@ grub_gfx_modes() {
   } 2>/dev/null | grep -xE '[0-9]+x[0-9]+' | awk -Fx '$2 <= 1600 && !seen[$0]++' | paste -sd, - | sed 's/$/,auto/'
 }
 
-# GRUB picks an entry's icon by its --class, and Ubuntu's scripts give the
-# "Advanced options" submenu and the UEFI entry none, so the theme's folder and
-# gear icons (classes submenu and efi) would never show. One word each in
-# grub-common's 10_linux and 30_uefi-firmware. They are package conffiles: a
-# grub-common update that changes them makes apt ask which version to keep;
-# taking Ubuntu's drops the word, and the next --setup puts it back. A line
-# that no longer reads as expected is left alone. Prints the files it changed,
-# "!path" for one it couldn't.
-grub_entry_classes() {
+# Earlier runs added --class to these two grub-common conffiles for menu icons,
+# and an edited conffile stalls apt when an update changes it. The edit is
+# undone only where that gives back the stock file by dpkg's checksum, and the
+# result is renamed into place, so the script is never missing or half written.
+# Prints the files it restored, "!path" for one it left alone.
+grub_conffiles_restore() {
   sudo python3 - <<'EOF'
+import hashlib, os, subprocess, tempfile
 edits = [
     ("/etc/grub.d/10_linux",
-     "| grub_quote)' \\$menuentry_id_option 'gnulinux-advanced-",
-     "| grub_quote)' --class submenu \\$menuentry_id_option 'gnulinux-advanced-"),
+     b"| grub_quote)' --class submenu \\$menuentry_id_option 'gnulinux-advanced-",
+     b"| grub_quote)' \\$menuentry_id_option 'gnulinux-advanced-"),
     ("/etc/grub.d/30_uefi-firmware",
-     "menuentry '$LABEL' \\$menuentry_id_option 'uefi-firmware'",
-     "menuentry '$LABEL' --class efi \\$menuentry_id_option 'uefi-firmware'"),
+     b"menuentry '$LABEL' --class efi \\$menuentry_id_option 'uefi-firmware'",
+     b"menuentry '$LABEL' \\$menuentry_id_option 'uefi-firmware'"),
 ]
+conffiles = subprocess.run(["dpkg-query", "-W", "-f=${Conffiles}\n", "grub-common"],
+                           capture_output=True, text=True).stdout
+stock = dict(line.split()[:2] for line in conffiles.splitlines() if line.strip())
 out = []
-for path, old, new in edits:
+for path, edited, original in edits:
     try:
-        s = open(path).read()
+        s = open(path, "rb").read()
     except FileNotFoundError:
         continue
-    if new in s:
+    if s.count(edited) != 1:
         continue
-    if s.count(old) != 1:
+    r = s.replace(edited, original)
+    if hashlib.md5(r).hexdigest() != stock.get(path):
         out.append("!" + path)
         continue
-    open(path, "w").write(s.replace(old, new))
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".dotfiles-")
+    with os.fdopen(fd, "wb") as f:
+        f.write(r)
+    os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+    os.replace(tmp, path)
     out.append(path)
 print(" ".join(out))
 EOF
@@ -2789,19 +2798,15 @@ install_grub_theme() {
     fi
     log_ok "GRUB_GFXMODE → $modes"; changed=true
   fi
-  local f edited
-  edited=$(grub_entry_classes)
-  if [[ -z "$edited" ]]; then
-    log_skip "menu icons for Advanced options and UEFI settings"
-  else
-    for f in $edited; do
-      if [[ "$f" == !* ]]; then
-        log_warn "${f#!} no longer reads as expected — left alone, so its entry has no icon"
-      else
-        log_ok "${f##*/}: entry gets its icon (--class)"; changed=true
-      fi
-    done
-  fi
+  local f restored
+  restored=$(grub_conffiles_restore)
+  for f in $restored; do
+    if [[ "$f" == !* ]]; then
+      log_warn "${f#!} still has the old --class edit and other changes, so it was left alone"
+    else
+      log_ok "${f##*/} back to stock (the old --class edit is gone)"; changed=true
+    fi
+  done
   [[ "$changed" == true ]] || return 0
   run_spin "updating GRUB's config..." sudo update-grub \
     && log_ok "GRUB config regenerated (the previous /etc/default/grub is in grub.dotfiles-bak)" \
@@ -4599,10 +4604,7 @@ verify_grub_theme() {
   local fonts="Terminus"
   grep -qE "^[[:space:]]*loadfont .*grub/themes/dotfiles/terminus-20\.pf2" <<<"$cfg" \
     || fonts="GRUB's Unifont (Terminus not loaded: run --setup)"
-  if grep -q "^submenu 'Advanced options" <<<"$cfg" && ! grep -q "^submenu 'Advanced options.*--class submenu" <<<"$cfg"; then
-    echo "the Advanced options entry has no icon class (run --setup)"; return 1
-  fi
-  echo "boot menu in $stub, $fonts, icons on every entry"
+  echo "boot menu in $stub, $fonts"
 }
 
 # Only where --setup made the dotfiles' splash Plymouth's theme: the folder
