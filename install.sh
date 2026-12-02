@@ -2601,6 +2601,7 @@ NIRI_LINKS=(
   "niri|$DOTFILES/.local/bin/lock-screen:$HOME/.local/bin/lock-screen"
   "niri|$DOTFILES/.local/bin/waybar-launch:$HOME/.local/bin/waybar-launch"
   "niri|$DOTFILES/.local/bin/battery-notify:$HOME/.local/bin/battery-notify"
+  "niri|$DOTFILES/.local/bin/power-mode:$HOME/.local/bin/power-mode"
   "niri|$DOTFILES/.local/bin/wallpaper:$HOME/.local/bin/wallpaper"
   "niri|$DOTFILES/.local/bin/waybar-io:$HOME/.local/bin/waybar-io"
   "niri|$DOTFILES/.local/bin/waybar-thermal:$HOME/.local/bin/waybar-thermal"

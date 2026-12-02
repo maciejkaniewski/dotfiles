@@ -30,7 +30,7 @@
     },
     "group/power": {
         "orientation": "horizontal",
-        "modules": ["power-profiles-daemon", "battery", "battery#time", "custom/power"]
+        "modules": ["custom/power-mode", "battery", "battery#time", "custom/power"]
     },
 
     // Each workspace's name or number, then an icon per window on it (from
@@ -212,9 +212,14 @@
         "on-scroll-up": "",
         "on-scroll-down": ""
     },
-    // GNOME's power modes (power-profiles-daemon, which runs in any session).
-    // Click for the next mode, right-click for the previous one.
-    "power-profiles-daemon": {
+    // GNOME's power modes (power-profiles-daemon, which runs in any session),
+    // through .local/bin/power-mode. Right-click for a menu of the three. A
+    // click does nothing, as Waybar's own module's click could land on
+    // power-saver by accident.
+    "custom/power-mode": {
+        "exec": "power-mode",
+        "return-type": "json",
+        "restart-interval": 5,
         "format": "{icon}",
         "format-icons": {
             "performance": "󰓅",
@@ -222,7 +227,7 @@
             "power-saver": "󰾆",
             "default": "󰾅"
         },
-        "tooltip-format": "Power mode: {profile}\nClick for the next one"
+        "on-click-right": "power-mode --menu"
     },
     "battery": {
         "interval": 30,

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# power-mode: Waybar's power-mode button (power-profiles-daemon).
+#
+#   power-mode          print the mode as JSON for Waybar, now and after every
+#                       change, until stopped
+#   power-mode --menu   pick a mode in fuzzel (the button's right-click)
+#
+# Only a pick in the menu changes the mode. Waybar's own module moved to the
+# next mode on a click, and after performance comes power-saver, which caps
+# the CPU at a few watts.
+
+dest=org.freedesktop.UPower.PowerProfiles
+path=/org/freedesktop/UPower/PowerProfiles
+
+if [[ $1 == --menu ]]; then
+    choice=$(printf '%s\n' "󰓅  Performance" "󰾅  Balanced" "󰾆  Power saver" |
+        fuzzel --dmenu --hide-prompt --lines 3 --width 18) || exit 0
+    case $choice in
+        *Performance) powerprofilesctl set performance ;;
+        *Balanced)    powerprofilesctl set balanced ;;
+        *saver)       powerprofilesctl set power-saver ;;
+    esac
+    exit
+fi
+
+show() {
+    local mode
+    mode=$(busctl --system get-property $dest $path $dest ActiveProfile 2>/dev/null | cut -d'"' -f2)
+    printf '{"alt":"%s","class":"%s","tooltip":"Power mode: %s\\nRight-click to change it"}\n' \
+        "$mode" "$mode" "${mode:-unknown}"
+}
+show
+gdbus monitor --system --dest $dest --object-path $path |
+    while read -r line; do [[ $line == *ActiveProfile* ]] && show; done
