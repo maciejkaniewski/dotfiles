@@ -116,7 +116,7 @@ window#waybar.side #workspaces button {
 }
 
 #cpu, #memory, #custom-io, #custom-thermal, #custom-serial,
-#tray, #network, #idle_inhibitor, #custom-night-light, #bluetooth, #pulseaudio, #power-profiles-daemon, #battery, #custom-power {
+#tray, #network, #idle_inhibitor, #custom-night-light, #bluetooth, #pulseaudio, #custom-power-mode, #battery, #custom-power {
     padding: 0 8px;
 }
 
@@ -141,9 +141,10 @@ window#waybar.side #workspaces button {
 #pulseaudio.mic,
 #pulseaudio.mic.muted     { color: @time; }
 #pulseaudio.mic.source-muted { color: @temp; }
-#power-profiles-daemon             { color: @time; }
-#power-profiles-daemon.performance { color: @cpu; }
-#power-profiles-daemon.power-saver { color: @bat; }
+#custom-power-mode             { color: @time; }
+#custom-power-mode.performance { color: @cpu; }
+/* Red, since power-saver caps the CPU at a few watts and is easy to miss. */
+#custom-power-mode.power-saver { color: @temp; }
 #battery                  { color: @bat; }
 #battery.warning:not(.charging)  { color: @date; }
 #battery.critical:not(.charging) { color: @bg; background: @temp; border-radius: 8px; }
