@@ -8,6 +8,9 @@
 # Only a pick in the menu changes the mode. Waybar's own module moved to the
 # next mode on a click, and after performance comes power-saver, which caps
 # the CPU at a few watts.
+#
+# The tooltip never changes. A tooltip changed under the pointer, as it is
+# right after a pick, stayed on screen as an empty box.
 
 dest=org.freedesktop.UPower.PowerProfiles
 path=/org/freedesktop/UPower/PowerProfiles
@@ -26,8 +29,8 @@ fi
 show() {
     local mode
     mode=$(busctl --system get-property $dest $path $dest ActiveProfile 2>/dev/null | cut -d'"' -f2)
-    printf '{"alt":"%s","class":"%s","tooltip":"Power mode: %s\\nRight-click to change it"}\n' \
-        "$mode" "$mode" "${mode:-unknown}"
+    printf '{"alt":"%s","class":"%s","tooltip":"%s"}\n' "$mode" "$mode" \
+        "󰓅  Performance   󰾅  Balanced   󰾆  Power saver\\nRight-click to change the power mode"
 }
 show
 gdbus monitor --system --dest $dest --object-path $path |
