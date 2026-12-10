@@ -30,7 +30,8 @@ Never save the same rule in two places. If it moves up, delete the lower copy.
 
 - Smallest thing that does the job. Built-in option before a plugin, one panel before three,
   flat code before a layer. If I say "bloat", cut, don't defend.
-- Comments are short and carry only a *why*.
+- Comments are short and carry only a *why*. They stay generic, with no names or figures from my
+  own machine or bench (my GPU, my laptop's timings). A test's input data may still be real.
 - Before saying "ready, try it", test in the real entry point and environment, and list what could
   only be checked on hardware or in my session as **untested**.
 - For bulk wording changes (tooltips, log lines, READMEs), show a before/after table and wait. For
@@ -85,6 +86,10 @@ When a project talks to a device or to bench equipment.
 
 ## Writing
 
+- Replies to me are STE-flavored ASD-STE100, as the `asd-ste100` skill defines it (load it at
+  the start of a session where it's installed). That means short sentences, active voice, simple
+  tenses, no phrasal verbs, no nominalization and no marketing adjectives. Mode "strict" for text
+  an agent or a tool reads.
 - No colon leading into the rest of a sentence and no semicolons in anything people read. That
   covers READMEs, docs, commit messages, log lines, tooltips, issue and Slack text, and your
   replies to me. Split the sentence in two or rephrase it. Code, a URL or `key: value` data
