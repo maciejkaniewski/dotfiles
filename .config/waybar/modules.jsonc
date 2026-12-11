@@ -53,8 +53,8 @@
             "app_id<.*[Tt]hunderbird.*>": "󰇮",
             "app_id<([Tt]hunar|org.gnome.Nautilus)>": "󰉋",
             "app_id<Angry IP Scanner>": "󰌘",
-            "app_id<org.gnome.Settings>": "󰒓",
-            "app_id<org.gnome.Calculator>": "󰃬"
+            "app_id<(org.gnome.Settings|gnome-control-center)>": "󰒓",
+            "app_id<(org.gnome.Calculator|gnome-calculator)>": "󰃬"
         }
     },
 

@@ -158,9 +158,10 @@ spawn-at-startup "wl-paste" "--watch" "cliphist" "store"
 // in its slider), fading in and out over an hour. .local/bin/night-light
 // keeps running to follow it; Waybar's moon button runs it too.
 spawn-at-startup "night-light" "--start"
-// GTK 4 apps see-through, with niri's blur behind them. GNOME points
-// session.css back at /dev/null (.config/autostart/dotfiles-gtk-solid.desktop).
-spawn-sh-at-startup "ln -sfn frosted.css ~/.config/gtk-4.0/session.css"
+// libadwaita and libhandy apps see-through, with niri's blur behind them.
+// GNOME points session.css back at /dev/null
+// (.config/autostart/dotfiles-gtk-solid.desktop).
+spawn-sh-at-startup "ln -sfn frosted.css ~/.config/gtk-3.0/session.css; ln -sfn frosted.css ~/.config/gtk-4.0/session.css"
 // The wallpaper: the theme's glow (wallpapers/{variant}.svg) or one of its
 // family's blurred community ones (Super+Alt+W, .local/bin/wallpaper). The
 // theme picker links it and restarts swaybg on a switch. Blur behind
@@ -283,9 +284,11 @@ window-rule {
     default-floating-position x=16 y=16 relative-to="top-right"
 }
 
-// Small tools float instead of taking a whole column.
+// Small tools float instead of taking a whole column. The GTK 3 releases of the
+// GNOME ones name themselves after their program.
 window-rule {
     match app-id=r#"^org\.gnome\.(Calculator|Settings|Calendar)$"#
+    match app-id="^gnome-(calculator|control-center|calendar)$"
     match app-id="^nm-connection-editor$"
     match app-id="^wdisplays$"
     open-floating true
