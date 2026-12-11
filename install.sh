@@ -2620,6 +2620,7 @@ NIRI_LINKS=(
   "niri|$DOTFILES/.config/autostart/dotfiles-gtk-solid.desktop:$HOME/.config/autostart/dotfiles-gtk-solid.desktop"
   "niri|$DOTFILES/.config/gtk-4.0/gtk.css:$HOME/.config/gtk-4.0/gtk.css"
   "niri|$DOTFILES/.config/gtk-4.0/frosted.css:$HOME/.config/gtk-4.0/frosted.css"
+  "niri|$DOTFILES/.config/gtk-3.0/frosted.css:$HOME/.config/gtk-3.0/frosted.css"
 )
 # adw-gtk3 draws GTK 3 apps with libadwaita's named colours, so they take the
 # theme's (.config/gtk-3.0/{variant}.css) as libadwaita apps do. Ubuntu doesn't
@@ -3252,16 +3253,20 @@ install_niri_desktop() {
   # or reloads, and it outlives logging out: without this, an autostart file
   # linked above (nm-applet's, turning it off) waits for a reboot.
   systemctl --user daemon-reload 2>/dev/null
-  # gtk.css imports session.css, which niri points at frosted.css at login and
-  # GNOME at /dev/null. Until the first login it must exist, and once it does
-  # it is theirs to keep.
-  local session="$HOME/.config/gtk-4.0/session.css"
-  if [[ -e "$session" || -L "$session" ]]; then
-    log_skip "${session#"$HOME/"} (kept, niri and GNOME relink it)"
-  else
-    ln -s /dev/null "$session" && log_linked "${session#"$HOME/"} → /dev/null (niri relinks it at login)" \
-      || log_error "${session#"$HOME/"}" "could not create it"
-  fi
+  # Each gtk.css imports session.css, which niri points at frosted.css at login
+  # and GNOME at /dev/null. Until the first login it must exist, and once it
+  # does it is theirs to keep.
+  local gtk session
+  for gtk in 3.0 4.0; do
+    session="$HOME/.config/gtk-$gtk/session.css"
+    if [[ -e "$session" || -L "$session" ]]; then
+      log_skip "${session#"$HOME/"} (kept, niri and GNOME relink it)"
+    else
+      mkdir -p "${session%/*}"
+      ln -s /dev/null "$session" && log_linked "${session#"$HOME/"} → /dev/null (niri relinks it at login)" \
+        || log_error "${session#"$HOME/"}" "could not create it"
+    fi
+  done
   write_niri_local
   niri_gnome_scales
   fetch_wallpapers

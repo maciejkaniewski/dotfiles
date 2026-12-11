@@ -12,7 +12,7 @@ dotfiles/
 │       └── handover/                  # the handover skill, linked into ~/.claude/skills
 ├── .config/
 │   ├── autostart/                     # niri: GNOME autostarts it has no use for skipped (nm-applet, Snap's helper, calendar alarms, …); GNOME keeps its own
-│   │   └── dotfiles-gtk-solid.desktop # in GNOME, points session.css back at nothing, so GTK 4 windows stay solid
+│   │   └── dotfiles-gtk-solid.desktop # in GNOME, points session.css back at nothing, so GTK windows stay solid
 │   ├── bat/
 │   │   ├── config.{variant}           # bat's theme per variant, linked from ~/.config/bat/config
 │   │   └── themes/                    # the Catppuccin .tmTheme files bat loads
@@ -35,7 +35,8 @@ dotfiles/
 │   ├── fuzzel/
 │   │   └── {variant}.ini              # niri's launcher, one whole config per theme (fuzzel has no include)
 │   ├── gtk-3.0/
-│   │   ├── gtk.css                    # GTK 3 apps: imports colors.css, then fixes to adw-gtk3 (Files 42's path bar)
+│   │   ├── gtk.css                    # GTK 3 apps: imports colors.css and session.css, then fixes to adw-gtk3 (Files 42's path bar)
+│   │   ├── frosted.css                # see-through libhandy windows, linked from session.css in niri
 │   │   └── {variant}.css              # GTK apps' colours (libadwaita and adw-gtk3); ~/.config/gtk-3.0/colors.css links to one
 │   ├── gtk-4.0/
 │   │   ├── gtk.css                    # libadwaita apps' colours from colors.css, then session.css (a machine-local link)

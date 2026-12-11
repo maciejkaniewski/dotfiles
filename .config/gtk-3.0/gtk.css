@@ -4,6 +4,11 @@
    (../gtk-4.0/gtk.css), so nothing below reaches them. */
 @import url("colors.css");
 
+/* A machine-local link. niri points it at frosted.css at login and GNOME at
+   /dev/null, so the windows are see-through only where niri blurs behind
+   them. */
+@import url("session.css");
+
 /* Files 42 (Ubuntu 22.04; from 43 it is a libadwaita app): the path bar as
    one pill with flat folder buttons, as later Files draws it. adw-gtk3 gives
    every header bar button its own raised pill, so the folders sat in a row of

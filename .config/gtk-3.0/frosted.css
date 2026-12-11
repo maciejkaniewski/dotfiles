@@ -1,0 +1,34 @@
+/* See-through libhandy windows, imported through session.css only in niri,
+   which blurs what's behind them. These are the GTK 3 apps that 22.04 ships
+   where later releases have libadwaita ones (Files, Calculator, Disks and other GNOME tools).
+   libhandy marks its windows .unified, so other GTK 3 apps stay solid. */
+window.background.unified:not(.dialog) {
+    background-color: alpha(@window_bg_color, 0.7);
+}
+window.unified placessidebar {
+    background-color: alpha(@sidebar_bg_color, 0.5);
+}
+
+/* adw-gtk3 and Calculator paint these over the window, which would hide it.
+   Selections, the rubber band and what a list cell draws (bars, checkboxes)
+   keep their colour. */
+window.unified headerbar,
+window.unified headerbar:backdrop,
+window.unified headerbar viewswitcher button,
+window.unified searchbar > revealer > box,
+window.unified placessidebar list,
+window.unified .view:not(:selected):not(.rubberband):not(.progressbar):not(.trough):not(.check):not(.radio),
+window.unified textview text,
+window.unified treeview.view header button,
+window.unified .history-view,
+window.unified .history-view list,
+window.unified .history-entry {
+    background-color: transparent;
+    background-image: none;
+}
+/* The rule above takes the highlight under the pointer, and Calendar's own
+   is opaque. */
+window.unified treeview.view:hover:not(:selected),
+window.unified monthcell:hover:not(.out-of-month):not(.today):not(:selected) {
+    background-color: alpha(currentColor, 0.04);
+}
