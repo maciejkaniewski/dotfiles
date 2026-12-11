@@ -102,10 +102,12 @@ animations {
     window-resize {
         spring damping-ratio=0.92 stiffness=1100 epsilon=0.0001
     }
-    // New windows pop in: they grow from 92% while fading in, on a spring
-    // that overshoots a hair. Closing ones shrink to 94% and fade out.
+    // New windows pop in: they grow from 92% while fading in. It is short on
+    // purpose, since a floating window's blur is missing until it ends.
+    // Closing ones shrink to 94% and fade out.
     window-open {
-        spring damping-ratio=0.8 stiffness=900 epsilon=0.0001
+        duration-ms 120
+        curve "ease-out-quad"
         custom-shader r"
             vec4 open_color(vec3 coords_geo, vec3 size_geo) {
                 float scale = 0.92 + 0.08 * niri_progress;
@@ -296,6 +298,15 @@ window-rule {
     // open that way again, which would override floating.
     open-maximized false
     open-maximized-to-edges false
+}
+
+// Calendar saves its size on close and asks for it again, so one stretched
+// once would open stretched every time. A fixed size keeps its shape.
+window-rule {
+    match app-id=r#"^org\.gnome\.Calendar$"#
+    match app-id="^gnome-calendar$"
+    default-column-width { fixed 800; }
+    default-window-height { fixed 600; }
 }
 
 // Angry IP Scanner (Java, through X11) opens its dialogs (scan statistics,
