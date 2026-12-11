@@ -89,11 +89,13 @@
 
     // From .local/bin/waybar-calendar rather than Waybar's clock, whose calendar
     // can't colour weekends. Hover for the month: weeks start on Monday,
-    // Saturday and Sunday are red.
+    // Saturday and Sunday are red. Click for Calendar, which floats
+    // (see the small-tools rule in the niri config).
     "custom/clock": {
         "exec": "waybar-calendar",
         "return-type": "json",
-        "interval": 10
+        "interval": 10,
+        "on-click": "gnome-calendar"
     },
 
     "cpu": {
