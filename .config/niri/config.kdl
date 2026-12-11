@@ -292,6 +292,10 @@ window-rule {
     match app-id="^nm-connection-editor$"
     match app-id="^wdisplays$"
     open-floating true
+    // Calendar saves that it was maximized (a tiled window counts) and asks to
+    // open that way again, which would override floating.
+    open-maximized false
+    open-maximized-to-edges false
 }
 
 // Angry IP Scanner (Java, through X11) opens its dialogs (scan statistics,
@@ -470,9 +474,12 @@ binds {
     // Tabbed column: its windows share the full height, one shown at a time.
     Mod+W { toggle-column-tabbed-display; }
 
-    Print      { screenshot; }
-    Ctrl+Print { screenshot-screen; }
-    Alt+Print  { screenshot-window; }
+    Print       { screenshot; }
+    Ctrl+Print  { screenshot-screen; }
+    Alt+Print   { screenshot-window; }
+    Mod+Shift+S { screenshot; }
+    Mod+Shift+A { screenshot-screen; }
+    Mod+Shift+W { screenshot-window; }
 
     // For a VM or remote desktop that should get Super itself.
     Mod+Escape allow-inhibiting=false { toggle-keyboard-shortcuts-inhibit; }

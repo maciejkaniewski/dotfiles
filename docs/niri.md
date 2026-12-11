@@ -98,7 +98,7 @@ Each of these leaves a stamp in `/usr/local/share/dotfiles/`, so `--setup` rebui
 | `Super+W` | Show the column as tabs |
 | `Super+V` / `Super+Shift+V` | Float the window, or tile it again / move the focus between floating and tiled windows |
 | `Super+O` | Overview of every workspace |
-| `Print`, `Ctrl+Print`, `Alt+Print` | Screenshot a region, the screen, the window (saved to `~/Pictures/Screenshots` and copied) |
+| `Print` or `Super+Shift+S`, `Ctrl+Print` or `Super+Shift+A`, `Alt+Print` or `Super+Shift+W` | Screenshot a region, the screen, the window (saved to `~/Pictures/Screenshots` and copied) |
 | `Super+Alt+L` | Lock the screen |
 | `Super+Shift+P` | Switch the monitors off. A key or the mouse switches them on again |
 | `Super+Alt+W` | Next wallpaper |
