@@ -4671,13 +4671,17 @@ comp_have_compute() {
   printf '%s' "$out"
 }
 
-# The menu asks for every part's version when it opens, in the background, so
-# no step waits on a slow program. A version not read yet is read on the spot.
+# The menu reads every part's version before it opens, all at once, so no step
+# waits on a slow program. This is done before the terminal is set up for the
+# menu because some programs (Node and Bun ones) put the terminal back as they
+# found it when they exit, which would undo the menu's settings.
 comp_have_prefetch() {
   local id
+  printf '  %bReading installed versions...%b' "$SUBTEXT" "$RESET"
   for id in "${COMP_IDS[@]}"; do
-    ( comp_have_compute "$id" > "$SCRIPT_TMPDIR/have.$id.tmp" && mv "$SCRIPT_TMPDIR/have.$id.tmp" "$SCRIPT_TMPDIR/have.$id" ) &>/dev/null &
+    ( comp_have_compute "$id" > "$SCRIPT_TMPDIR/have.$id.tmp" && mv "$SCRIPT_TMPDIR/have.$id.tmp" "$SCRIPT_TMPDIR/have.$id" ) </dev/null &>/dev/null &
   done
+  wait
 }
 
 comp_have() {
@@ -4708,14 +4712,19 @@ menu_row() {
     chip="‹ $pick"; [[ "$pick" == "$repo" && "$repo" != latest ]] && chip+=" pinned"; chip+=" ›"
   fi
   [[ "$id" == "$cur" ]] && lead='❯'
-  # The version column is there only on a step that has a version to pick.
-  local dw=$(( MENU_COLS - 74 - MENU_CHIPW ))
-  (( dw < 20 )) && dw=20
-  printf ' %b%s%b %b%s%b %b%s%b %b%s%b %b%s%b ' "$MAUVE" "$lead" "$RESET" "$color" "$mark" "$RESET" \
-    "$TEXT$BOLD" "$(fit "${C_LABEL[$id]}" 20)" "$RESET" "$SUBTEXT" "$(fit "${C_DETAIL[$id]}" "$dw")" "$RESET" \
-    "$TEXT" "$(fit "$(comp_have "$id")" 11)" "$RESET"
+  # The version column is there only on a step that has a version to pick. The
+  # description has the room that is left. Where there is none, the line under
+  # the list shows the description of the row the cursor is on.
+  local dw=$(( MENU_COLS - 62 - MENU_CHIPW - 3 )) showhave=true
+  (( dw < 24 )) && dw=0
+  (( MENU_COLS < 64 + MENU_CHIPW )) && showhave=false
+  MENU_DETAIL_COL=$(( dw > 0 ))
+  printf ' %b%s%b %b%s%b %b%s%b ' "$MAUVE" "$lead" "$RESET" "$color" "$mark" "$RESET" \
+    "$TEXT$BOLD" "$(fit "${C_LABEL[$id]}" 20)" "$RESET"
+  (( dw > 0 )) && printf '%b%s%b ' "$SUBTEXT" "$(fit "${C_DETAIL[$id]}" "$dw")" "$RESET"
+  $showhave && printf '%b%s%b ' "$TEXT" "$(fit "$(comp_have "$id")" 11)" "$RESET"
   (( MENU_CHIPW > 0 )) && printf '%b%s%b ' "$YELLOW" "$(fit "$chip" $((MENU_CHIPW - 1)))" "$RESET"
-  printf '%b%s%b\n' "$scolor" "$(fit "$status" 26)" "$RESET"
+  printf '%b%s%b\n' "$scolor" "$(fit "$status" 22)" "$RESET"
 }
 
 menu_draw() {
@@ -4743,6 +4752,8 @@ menu_draw() {
   (( first < 0 )) && first=0
   for ((i = first; i < ${#ids[@]} && n < room; i++, n++)); do menu_row "${ids[$i]}" "$cur"; done
   (( first + room < ${#ids[@]} )) && printf '   %b… %d more below%b\n' "$SUBTEXT" $(( ${#ids[@]} - first - room )) "$RESET"
+  # With no description column, say what the part under the cursor is.
+  (( MENU_DETAIL_COL )) || printf '\n   %b%s%b\n' "$SUBTEXT" "${C_DETAIL[$cur]}" "$RESET"
 }
 
 MENU_BLURB=(
