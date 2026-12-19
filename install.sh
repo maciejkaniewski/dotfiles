@@ -4346,7 +4346,8 @@ COMPONENTS=(
   'nvim|Applications|Neovim|pinned release, treesitter needs 0.12 or newer|tree-sitter,ripgrep|O|command_exists nvim|install_neovim|Applications|'
   'vscode|Applications|Visual Studio Code|Microsoft apt repo||O|command_exists code|install_vscode|Applications|'
   'claude|Applications|Claude Code|native installer, updates itself|jq|O|command_exists claude|install_claude|Applications|'
-  'kicad|Applications|KiCad|from the official KiCad PPA, series set by kicad in versions||O|pkg_installed kicad|install_kicad|Applications|kicad'
+  'kicad|Applications|KiCad|from the official KiCad PPA, series set by kicad in versions||O|command_exists kicad|install_kicad|Applications|kicad'
+  'mcuviewer|Applications|MCUViewer|closed source, installs the .deb you download||O|pkg_installed mcuviewer|install_mcuviewer|Applications|'
   'serial|Serial ports|Serial port access|dialout group, FTDI rule and the ports tool|||probe_serial|install_serial_access|Serial ports|'
   'ser2net|Serial ports|ser2net|newest build from source, for ports share|serial||[[ -x /usr/local/sbin/ser2net ]]|install_ser2net|Serial ports|'
   'epp|Power and memory|CPU power rule|AMD laptops only, follows the power profile|||[[ -e /etc/udev/rules.d/99-amd-epp.rules ]]|install_amd_epp|Power and memory|'
@@ -4890,11 +4891,53 @@ install_kicad() {
   fi
   # The libraries and footprints come as separate packages. Each installed one
   # moves to the new series with kicad, or the program would find old data.
-  local -a pkgs; mapfile -t pkgs < <(dpkg-query -W -f='${binary:Package} ${db:Status-Status}\n' 'kicad*' 2>/dev/null | awk '$2 == "installed" {print $1}')
+  local -a pkgs broken=(); local p
+  mapfile -t pkgs < <(dpkg-query -W -f='${binary:Package} ${db:Status-Status}\n' 'kicad*' 2>/dev/null | awk '$2 == "installed" {print $1}')
   run_spin "installing KiCad $series..." apt_get install -y kicad \
     && run_spin "upgrading the KiCad libraries..." apt_get install -y --only-upgrade "${pkgs[@]}" \
     && log_ok "KiCad $(dpkg-query -W -f='${Version}' kicad 2>/dev/null | grep -oP '^\d+\.\d+\.\d+')" \
-    || log_error "KiCad" "apt install failed"
+    || { log_error "KiCad" "apt install failed"; return; }
+  # A package apt thinks is installed can have lost its files (the kicad program
+  # and its launchers, say). A newer version put them back above, and the same
+  # version needs a reinstall.
+  for p in kicad "${pkgs[@]}"; do dpkg -V "$p" 2>/dev/null | grep -q '^missing' && broken+=("$p"); done
+  (( ${#broken[@]} )) || return 0
+  run_spin "putting back the files of ${broken[*]}..." apt_get install -y --reinstall "${broken[@]}" \
+    && log_ok "KiCad files restored" \
+    || log_error "KiCad" "files are missing from ${broken[*]} and a reinstall failed"
+}
+
+# MCUViewer (github.com/klonyyy/MCUViewer) went closed source, its GitHub
+# releases carry no files and its downloads sit on mcuviewer.com under an EULA
+# with no direct link. So this installs the .deb you downloaded there, the
+# newest MCUViewer-*.deb in ~/Downloads, and never moves an installed copy to
+# an older one. It needs gdb 12.1 or newer, which Ubuntu 22.04 and later have.
+install_mcuviewer() {
+  local deb have want
+  deb=$(ls -1t "$HOME"/Downloads/MCUViewer-*.deb 2>/dev/null | head -1)
+  have=$(dpkg-query -W -f='${Version}' mcuviewer 2>/dev/null)
+  if [[ -z "$deb" ]]; then
+    if [[ -n "$have" ]]; then log_skip "MCUViewer $have (no newer .deb in ~/Downloads)"
+    else log_warn "MCUViewer isn't installed. Download its .deb from https://mcuviewer.com/#downloads into ~/Downloads and run ./install.sh --mcuviewer"
+    fi
+    return
+  fi
+  want=$(grep -oP '\d+\.\d+\.\d+' <<<"${deb##*/}" | head -1)
+  if [[ -n "$have" ]] && ! dpkg --compare-versions "$want" gt "$have"; then
+    log_skip "MCUViewer $have (${deb##*/} is not newer)"; return
+  fi
+  command_exists gdb || run_spin "installing gdb..." apt_get install -y gdb
+  run_spin "installing ${deb##*/}..." apt_get install -y "$deb" \
+    && log_ok "MCUViewer $(dpkg-query -W -f='${Version}' mcuviewer 2>/dev/null)" \
+    || log_error "MCUViewer" "could not install $deb"
+}
+
+cmd_mcuviewer() {
+  banner
+  comp_remember mcuviewer
+  section "MCUViewer"
+  sudo -v || { log_error "sudo" "authentication failed — cannot continue"; return 1; }
+  install_mcuviewer
 }
 
 cmd_kicad() {
@@ -5255,6 +5298,7 @@ usage() {
   echo -e "    ${GREEN}./install.sh --identity${RESET}    ${SUBTEXT}Set your git name and email, pick the personal or work profile, nothing else${RESET}"
   echo -e "    ${GREEN}./install.sh --llvm${RESET}        ${SUBTEXT}Show the LLVM pin, the active version and what's on disk${RESET}"
   echo -e "    ${GREEN}./install.sh --kicad${RESET}       ${SUBTEXT}Install or update KiCad at the series in the versions file, nothing else${RESET}"
+  echo -e "    ${GREEN}./install.sh --mcuviewer${RESET}   ${SUBTEXT}Install the MCUViewer .deb you downloaded into ~/Downloads, nothing else${RESET}"
   echo -e "    ${GREEN}./install.sh --ser2net${RESET}     ${SUBTEXT}Build the newest ser2net and gensio from source, for ports share, nothing else${RESET}"
   echo -e "    ${GREEN}./install.sh --niri${RESET}        ${SUBTEXT}Add the niri tiling session to the login screen (builds niri, xwayland-satellite, Waybar)${RESET}"
   echo -e "    ${GREEN}./install.sh --login-bg${RESET}    ${SUBTEXT}Put the current wallpaper behind the login screen (after changing it), nothing else${RESET}"
@@ -5323,6 +5367,7 @@ while (( $# )); do
     --llvm)        MODE="llvm"; LLVM_ARG="${2:-}"; (( $# > 1 )) && shift ;;
     --ser2net)     MODE="ser2net" ;;
     --kicad)       MODE="kicad" ;;
+    --mcuviewer)   MODE="mcuviewer" ;;
     --niri)        MODE="niri" ;;
     --login-bg)    MODE="login-bg" ;;
     --components)  MODE="components" ;;
@@ -5360,6 +5405,7 @@ case "$MODE" in
   llvm)       cmd_llvm "$LLVM_ARG" ;;
   ser2net)    cmd_ser2net ;;
   kicad)      cmd_kicad ;;
+  mcuviewer)  cmd_mcuviewer ;;
   niri)       cmd_niri ;;
   login-bg)   cmd_login_bg ;;
   components) cmd_components ;;

@@ -35,6 +35,7 @@ With no terminal (a script, a pipe), plain `./install.sh` only creates the symli
 | `--identity` | Set your git name and email, and pick the personal or work profile (`~/.zshrc.local`, `~/.ssh/config.local`), and nothing else |
 | `--niri` | Add the [niri](niri.md) tiling session to the login screen, beside GNOME: builds niri, xwayland-satellite and Waybar, installs the session's tools from apt, links its configs. The same as ticking niri in the menu, for a machine that's already set up. Once installed, `--setup` keeps it at the pinned versions without asking |
 | `--llvm [version]` | Show or change which LLVM/Clang version the toolchain runs on this machine — see [Choosing an LLVM version](toolchain.md#choosing-an-llvm-version) |
+| `--mcuviewer` | Install the MCUViewer `.deb` you downloaded into `~/Downloads`, and nothing else |
 | `--kicad` | Install or update KiCad at the series `kicad` pins in `versions`, and nothing else |
 | `--ser2net` | Build the newest ser2net and gensio from source for `ports share`, and nothing else |
 | `--login-bg` | Put the current wallpaper behind the login screen after you change it, and nothing else |
@@ -141,7 +142,8 @@ All of these but gh and the Bitwarden CLI can be pinned in `versions` under thei
 | [Neovim](https://neovim.io/) | pinned `v0.12.6` | Code editor (release tarball). Pinned, not latest — see [Why Neovim is pinned](neovim.md#why-neovim-is-pinned) |
 | [Visual Studio Code](https://code.visualstudio.com/) | latest | Code editor (Microsoft apt repo) |
 | [Claude Code](https://claude.ai/code) | latest | Anthropic AI CLI (native installer in `~/.local/bin`, with auto-updates and no sudo) |
-| [KiCad](https://www.kicad.org/) | 10.0 | Electronics design suite, from [KiCad's own PPA](https://launchpad.net/~kicad) for the series `kicad` pins in `versions` (`latest` takes the newest series the PPA has for this Ubuntu). Moving to another series swaps the PPA, and the normal `apt upgrade` in `--setup` then keeps it current. apt can't move KiCad down a series, so remove it first for that. Also `./install.sh --kicad` alone |
+| [KiCad](https://www.kicad.org/) | 10.0 | Electronics design suite, from [KiCad's own PPA](https://launchpad.net/~kicad) for the series `kicad` pins in `versions` (`latest` takes the newest series the PPA has for this Ubuntu). Moving to another series swaps the PPA, and the normal `apt upgrade` in `--setup` then keeps it current. apt can't move KiCad down a series, so remove it first for that. If the package is installed but its files are gone, they are put back. Also `./install.sh --kicad` alone |
+| [MCUViewer](https://mcuviewer.com/) | whatever you download | Real-time variable and SWO viewer for microcontrollers over SWD, a debug probe's interface. It went closed source, its GitHub releases carry no files and its downloads sit on mcuviewer.com under an EULA with no direct link. So the part installs the newest `MCUViewer-*.deb` in `~/Downloads` (`apt install` brings its dependencies, and it needs gdb 12.1 or newer), never replaces an installed copy with an older one, and says where to download when there is none. Also `./install.sh --mcuviewer` alone |
 
 **Serial ports** — see [Serial ports](serial-ports.md)
 

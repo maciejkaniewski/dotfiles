@@ -9,7 +9,8 @@
 #   icon is only under /usr/local/share, whose hicolor folder has no
 #   index.theme so fuzzel doesn't find it by name, the launcher gets the
 #   largest PNG there by full path, or a PNG made from the SVG;
-# - ARandR names "display", which Papirus doesn't have as an app icon.
+# - ARandR names "display", which Papirus doesn't have as an app icon, and
+#   wdisplays' SVG is one fuzzel draws blank. Both get Papirus's display-settings icon.
 # Each fix is a copy of the launcher in ~/.local/share/applications, which wins
 # over the system or flatpak one of the same name, marked so a copy whose
 # original is gone is removed again, and one whose original changed is redone.
@@ -18,7 +19,7 @@
 # fixed by the next login. Prints the names of the launchers it fixed; quiet
 # when there's nothing to do.
 
-overrides=(arandr.desktop:preferences-desktop-display)
+overrides=(arandr.desktop:preferences-desktop-display network.cycles.wdisplays.desktop:preferences-desktop-display)
 main() {
   local apps="$HOME/.local/share/applications" pngs="$HOME/.local/share/icons/dotfiles"
   local mark="# dotfiles: icon override of" f src icon id want entry b c s size svg png local_only
