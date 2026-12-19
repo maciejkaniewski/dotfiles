@@ -11,6 +11,7 @@ cd ~/dotfiles
 
 Plain `./install.sh` in a terminal opens a menu with one step for each group of parts (base, command-line tools, build toolchain, Python and editor tooling, applications, serial ports, power and memory, logs and firewall, boot and login screen, desktop), then a review. Arrow keys move, Space ticks, the left and right arrows change step, and `q` quits without installing anything.
 
+- **Installed versions** show beside each part, read when the menu opens. A part whose package is installed but whose files are gone (KiCad can end up like this) shows `files missing`, and starts ticked so the run repairs it.
 - **Required parts** are marked `[■] required` and always installed. These are the parts the dotfiles can't work without, such as Oh My Zsh, `delta` (the git pager) and `fzf`.
 - **A part's needs** are ticked for you. Ticking Neovim ticks the tree-sitter CLI, which ticks Rust on a system whose glibc is too old for its prebuilt binary. A part pulled in that way shows `needed by Neovim` and stays ticked until nothing needs it.
 - **Defaults.** Everything is ticked, except the optional steps (applications and the desktop). An optional part that is installed already starts ticked, so an update run keeps it current. Unticking a part never uninstalls it.

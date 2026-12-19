@@ -652,7 +652,8 @@ install_apt_packages() {
   # run_spin hides sudo's password prompt behind the spinner (stderr → /dev/null),
   # so prime the credential visibly here, then keep it warm for the whole run —
   # long apt/dpkg steps can otherwise outlast sudo's timestamp and re-prompt blind.
-  if ! sudo -v; then
+  # sudo -n first: with a NOPASSWD rule, sudo -v can still insist on a password.
+  if ! { sudo -n true 2>/dev/null || sudo -v; }; then
     log_error "sudo" "authentication failed — cannot continue"; return 1
   fi
   ( while kill -0 "$$" 2>/dev/null; do sudo -n true; sleep 50; done ) &>/dev/null &
@@ -2015,7 +2016,8 @@ cmd_ser2net() {
   banner
   comp_remember ser2net
   section "ser2net (for ports share)"
-  sudo -v || { log_error "sudo" "authentication failed — cannot continue"; return 1; }
+  # sudo -n first: with a NOPASSWD rule, sudo -v can still insist on a password.
+  sudo -n true 2>/dev/null || sudo -v || { log_error "sudo" "authentication failed — cannot continue"; return 1; }
   install_ser2net
 }
 
@@ -4424,7 +4426,9 @@ comp_defaults() {
   local id
   for id in "${COMP_IDS[@]}"; do
     if comp_locked "$id"; then SEL[$id]=1
-    elif comp_optional "$id"; then comp_installed "$id" && SEL[$id]=1 || SEL[$id]=0
+    elif comp_optional "$id"; then
+      # KiCad whose files are gone still starts ticked, so the run repairs it.
+      if comp_installed "$id" || { [[ "$id" == kicad ]] && pkg_installed kicad; }; then SEL[$id]=1; else SEL[$id]=0; fi
     else SEL[$id]=1; fi
   done
 }
@@ -4635,6 +4639,56 @@ fit() {
   printf '%s%*s' "$s" $(( w - ${#s} )) ''
 }
 
+# The version of part $1 that is installed now, for the menu. Empty when it
+# isn't installed or has no version to show. Read once, then kept, because some
+# programs are slow to start.
+declare -A HAVE
+comp_have_compute() {
+  local id="$1" out="" cmd=""
+  if comp_installed "$id"; then
+    case "$id" in
+      kicad|mcuviewer) out=$(dpkg-query -W -f='${Version}' "$id" 2>/dev/null) ;;
+      cmake|ninja|uv|ruff) out=$(tool_installed_version "$id") ;;
+      clang)   cmd="clang --version" ;;
+      armgcc)  out=$(tool_installed_version arm-gcc) ;;
+      llvm)    out=$(llvm_installed_version) ;;
+      niri)    out=$(niri_installed_version niri) ;;
+      ser2net) out=$(ser2net_installed_version) ;;
+      rust)    cmd="$HOME/.cargo/bin/rustc --version" ;;
+      kitty)   cmd="$HOME/.local/kitty.app/bin/kitty --version" ;;
+      vscode)  cmd="code --version" ;;
+      ripgrep) cmd="rg --version" ;;
+      difftastic) cmd="difft --version" ;;
+      luals)   cmd="lua-language-server --version" ;;
+      direnv)  cmd="direnv version" ;;
+      bat|delta|fzf|eza|fd|zoxide|dust|duf|yazi|btop|jq|lazygit|glab|gh|bw|fastfetch|meson|nvim|claude|tree-sitter|basedpyright|shellcheck|stylua)
+               cmd="$id --version" ;;
+    esac
+    # shellcheck disable=SC2086  # a command and its one flag
+    [[ -n "$cmd" ]] && out=$(timeout 5 $cmd 2>/dev/null | head -3)
+    out=$(grep -oP '\d+\.\d+(\.\d+)?(\.rel\d+)?' <<<"$out" | head -1)
+  fi
+  printf '%s' "$out"
+}
+
+# The menu asks for every part's version when it opens, in the background, so
+# no step waits on a slow program. A version not read yet is read on the spot.
+comp_have_prefetch() {
+  local id
+  for id in "${COMP_IDS[@]}"; do
+    ( comp_have_compute "$id" > "$SCRIPT_TMPDIR/have.$id.tmp" && mv "$SCRIPT_TMPDIR/have.$id.tmp" "$SCRIPT_TMPDIR/have.$id" ) &>/dev/null &
+  done
+}
+
+comp_have() {
+  local id="$1"
+  if [[ -z "${HAVE[$id]+x}" ]]; then
+    if [[ -f "$SCRIPT_TMPDIR/have.$id" ]]; then HAVE[$id]=$(<"$SCRIPT_TMPDIR/have.$id")
+    else HAVE[$id]=$(comp_have_compute "$id"); fi
+  fi
+  printf '%s' "${HAVE[$id]}"
+}
+
 # One row of a step, on one line.
 menu_row() {
   local id="$1" cur="$2" mark color status="" scolor chip="" lead=' '
@@ -4644,19 +4698,24 @@ menu_row() {
   elif [[ -n "$held" ]]; then mark='[■]'; color=$YELLOW; status="needed by $held"; scolor=$YELLOW
   elif [[ -n "$on" ]]; then mark='[x]'; color=$GREEN; scolor=$SUBTEXT
   else mark='[ ]'; color=$SUBTEXT; scolor=$SUBTEXT; fi
-  if [[ -z "$status" ]]; then comp_installed "$id" && status=installed || status=new; fi
+  if [[ -z "$status" ]]; then
+    if comp_installed "$id"; then status=installed
+    elif [[ "$id" == kicad ]] && pkg_installed kicad; then status="files missing"; scolor=$YELLOW
+    else status=new; fi
+  fi
   if [[ -n "${C_VKEY[$id]}" ]]; then
     local pick repo; pick=${VER[$id]}; repo=${REPO_PIN[${C_VKEY[$id]}]}
     chip="‹ $pick"; [[ "$pick" == "$repo" && "$repo" != latest ]] && chip+=" pinned"; chip+=" ›"
   fi
   [[ "$id" == "$cur" ]] && lead='❯'
   # The version column is there only on a step that has a version to pick.
-  local dw=$(( MENU_COLS - 58 - MENU_CHIPW ))
+  local dw=$(( MENU_COLS - 74 - MENU_CHIPW ))
   (( dw < 20 )) && dw=20
-  printf ' %b%s%b %b%s%b %b%s%b %b%s%b ' "$MAUVE" "$lead" "$RESET" "$color" "$mark" "$RESET" \
-    "$TEXT$BOLD" "$(fit "${C_LABEL[$id]}" 20)" "$RESET" "$SUBTEXT" "$(fit "${C_DETAIL[$id]}" "$dw")" "$RESET"
+  printf ' %b%s%b %b%s%b %b%s%b %b%s%b %b%s%b ' "$MAUVE" "$lead" "$RESET" "$color" "$mark" "$RESET" \
+    "$TEXT$BOLD" "$(fit "${C_LABEL[$id]}" 20)" "$RESET" "$SUBTEXT" "$(fit "${C_DETAIL[$id]}" "$dw")" "$RESET" \
+    "$TEXT" "$(fit "$(comp_have "$id")" 11)" "$RESET"
   (( MENU_CHIPW > 0 )) && printf '%b%s%b ' "$YELLOW" "$(fit "$chip" $((MENU_CHIPW - 1)))" "$RESET"
-  printf '%b%s%b\n' "$scolor" "$(fit "$status" 22)" "$RESET"
+  printf '%b%s%b\n' "$scolor" "$(fit "$status" 26)" "$RESET"
 }
 
 menu_draw() {
@@ -4735,6 +4794,7 @@ comp_remember() {
 # Runs the menu. Returns 1 when the person quits without installing.
 menu_run() {
   local idx=0 total=${#COMP_STEPS[@]} step ids cur pos=0 key
+  comp_have_prefetch
   menu_enter
   comp_close
   while :; do
@@ -4942,7 +5002,8 @@ cmd_mcuviewer() {
   banner
   comp_remember mcuviewer
   section "MCUViewer"
-  sudo -v || { log_error "sudo" "authentication failed — cannot continue"; return 1; }
+  # sudo -n first: with a NOPASSWD rule, sudo -v can still insist on a password.
+  sudo -n true 2>/dev/null || sudo -v || { log_error "sudo" "authentication failed — cannot continue"; return 1; }
   install_mcuviewer
 }
 
@@ -4950,7 +5011,8 @@ cmd_kicad() {
   banner
   comp_remember kicad
   section "KiCad"
-  sudo -v || { log_error "sudo" "authentication failed — cannot continue"; return 1; }
+  # sudo -n first: with a NOPASSWD rule, sudo -v can still insist on a password.
+  sudo -n true 2>/dev/null || sudo -v || { log_error "sudo" "authentication failed — cannot continue"; return 1; }
   install_kicad
 }
 

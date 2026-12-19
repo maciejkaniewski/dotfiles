@@ -39,6 +39,10 @@ cd ~/dotfiles
 ./install.sh           # pick what to install in the menu (asks for sudo once)
 ```
 
+![The install menu on its build toolchain step: each part shows what is installed, the version it will get, and why it is ticked](docs/images/install-menu.png)
+
+The menu has a step for each group of parts, then a review. A part marked `required` is always installed, and a part another one needs is ticked for you. `v` switches a version between its pin and `latest`, and `e` takes one you type.
+
 Then log out and back in, so the session starts with zsh, and open kitty. Near the end, setup asks for your git name and email and for a personal or work profile. Nothing in the repo is tied to one person.
 
 | Command | What it does |
