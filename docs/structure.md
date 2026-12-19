@@ -25,6 +25,8 @@ dotfiles/
 │   │   └── dracula.gitconfig
 │   ├── eza/
 │   │   └── {variant}.yml              # Catppuccin/Gruvbox/Dracula theme per variant
+│   ├── fastfetch/
+│   │   └── config.jsonc               # the system summary (replaces neofetch), drawn in the terminal's own colours
 │   ├── kitty/
 │   │   ├── kitty.conf
 │   │   ├── ssh.conf                   # kitten ssh: no shared connections to local-network machines

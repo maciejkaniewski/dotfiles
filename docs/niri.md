@@ -2,11 +2,11 @@
 
 [niri](https://github.com/niri-wm/niri) is a scrollable-tiling Wayland compositor. Every window opens as a full-height column on a strip that scrolls sideways, so opening a window never shrinks the others. Each monitor has its own strip, and workspaces stack vertically on it, with an empty one always at the end.
 
-It is opt-in and sits beside GNOME rather than replacing it: `./install.sh --setup` asks whether to add it (default no), and `./install.sh --niri` adds it later. Either way you get a **niri** entry in the gear menu on the login screen, and GNOME stays one logout away.
+It is opt-in and sits beside GNOME rather than replacing it: the install menu (`./install.sh`) offers it in its Desktop step, off by default, and `./install.sh --niri` adds it later. Either way you get a **niri** entry in the gear menu on the login screen, and GNOME stays one logout away.
 
 ## Install
 
-Answer yes when `./install.sh --setup` asks, or, on a machine that's already set up:
+Tick it in the menu's Desktop step, or, on a machine that's already set up:
 
 ```bash
 ./install.sh --niri
@@ -16,7 +16,7 @@ Answer yes when `./install.sh --setup` asks, or, on a machine that's already set
 - **Downloaded, at the version in `versions`:** adw-gtk3, the GTK 3 theme that takes the theme's colours, into `~/.local/share/themes`. Ubuntu doesn't package it.
 - **From apt:** mako (notifications), swayidle (locking when idle), swaylock (only for its PAM file, which swaylock-effects uses), swaybg (wallpaper), the GNOME polkit agent (password prompts, run through X11 since on Wayland it crashes as soon as it's asked), playerctl (media keys), wdisplays (arranging screens), and the build dependencies.
 - **snapd-desktop-integration's theme installs off:** it would otherwise try to install a theme snap matching the Papirus icons at every login, asking for a password. `--niri` disconnects its `snap-themes-control` plug. Everything else it does stays.
-- **Launcher icons fuzzel can't show:** fuzzel draws PNG and plain SVG only. A launcher whose icon is an XPM or ICO file (STM32CubeIDE's, STM32CubeProgrammer's) gets a PNG copy in `~/.local/share/icons/dotfiles`. An icon Papirus doesn't have is taken from the app's own files, system, `/usr/local` or flatpak. If its SVG wraps a bitmap, which fuzzel draws blank (DSView's, PrusaSlicer's G-code viewer's), or it's only under `/usr/local/share`, where fuzzel doesn't find it by name, the launcher gets the largest PNG there, or a PNG made from the SVG. ARandR, whose `display` icon Papirus lacks, gets Papirus's display-settings one. Each is a copy of the launcher in `~/.local/share/applications`, removed again once the original is uninstalled and made again once an update changes it. `.local/bin/launcher-icons` does this, and niri runs it at every login, so an app installed since is fixed by the next one.
+- **Launcher icons fuzzel can't show:** fuzzel draws PNG and plain SVG only. A launcher whose icon is an XPM or ICO file (STM32CubeIDE's, STM32CubeProgrammer's) gets a PNG copy in `~/.local/share/icons/dotfiles`. An icon Papirus doesn't have is taken from the app's own files, system, `/usr/local` or flatpak. If its SVG wraps a bitmap, which fuzzel draws blank (DSView's, PrusaSlicer's G-code viewer's), or it's only under `/usr/local/share`, where fuzzel doesn't find it by name, the launcher gets the largest PNG there, or a PNG made from the SVG. ARandR, whose `display` icon Papirus lacks, and wdisplays, whose SVG fuzzel draws blank, get Papirus's display-settings one. Each is a copy of the launcher in `~/.local/share/applications`, removed again once the original is uninstalled and made again once an update changes it. `.local/bin/launcher-icons` does this, and niri runs it at every login, so an app installed since is fixed by the next one.
 - **Configs:** `.config/niri/config.kdl` and Waybar's config and stylesheet are symlinked, and `~/.config/niri/local.kdl` is written with this machine's keyboard layout and each screen's scale, all copied from GNOME.
 - **Wallpapers:** the community wallpapers listed in `.config/niri/wallpapers/sources` (by repo, pinned commit and path) are downloaded once each and recoloured with Pillow into every variant of their family, in `~/.local/share/wallpapers/{variant}/`. Only the list is in this repo, since the images are other people's work under their collections' terms. `wallpaper --fetch` does it again, skipping ones already made. A folder made with older settings is made again.
 
