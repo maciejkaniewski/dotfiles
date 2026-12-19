@@ -14,10 +14,11 @@ The build toolchain is installed at exact versions, set in [`versions`](../versi
 | CMake | 4.4.2 | Fixed with the rest of the toolchain, so a build doesn't change under you |
 | Ninja | 1.13.2 | Same reason as CMake |
 | Ruff | 0.16.1 | Formatter output changes between releases, and projects set `required-version` to it |
+| KiCad | 10.0 | A series, from KiCad's own PPA. A project opened in a newer series can be upgraded to it, and older KiCad can't open it again |
 
 Powerlevel10k and the five Oh My Zsh plugins (zsh-autosuggestions, zsh-syntax-highlighting, fzf-tab, fzf-git, zsh-bat) are pinned in the same file, by commit.
 
-`--setup` installs each one at exactly that version, moving down as well as up, and `--verify` fails when one has drifted. A new CMake or Arm toolchain unpacks beside the one in use, which is swapped out only once the new tree is complete. To change one on a single machine, put the same `key=version` line in `~/.config/dotfiles/versions` (untracked) and re-run `./install.sh --setup`. `latest` tracks upstream instead. The command-line tools `--setup` takes from GitHub and GitLab releases (bat, delta, difftastic, fzf, eza, ripgrep, fd, zoxide, direnv, just, dust, duf, yazi, btop, jq, lazygit, glab, Ninja and StyLua) take a pin the same way, under their name in lowercase (`ripgrep=15.1.0`). Tools not in the file always track the newest release.
+`--setup` installs each one at exactly that version, moving down as well as up, and `--verify` fails when one has drifted. A new CMake or Arm toolchain unpacks beside the one in use, which is swapped out only once the new tree is complete. To change one on a single machine, put the same `key=version` line in `~/.config/dotfiles/versions` (untracked) and re-run `./install.sh --setup`. `latest` tracks upstream instead. The command-line tools `--setup` takes from GitHub and GitLab releases (bat, delta, difftastic, fzf, eza, ripgrep, fd, zoxide, direnv, dust, duf, yazi, btop, jq, lazygit, glab, Ninja and StyLua) take a pin the same way, under their name in lowercase (`ripgrep=15.1.0`). Tools not in the file always track the newest release.
 
 ## Choosing an LLVM version
 

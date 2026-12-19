@@ -3,28 +3,44 @@
 ```bash
 git clone https://github.com/maciejkaniewski/dotfiles.git ~/dotfiles
 cd ~/dotfiles
-./install.sh -s        # full bootstrap (fresh machine)
-./install.sh           # symlinks only
+./install.sh           # the install menu, pick what this machine gets
+./install.sh -s        # the same install without the menu
 ```
+
+## The install menu
+
+Plain `./install.sh` in a terminal opens a menu with one step for each group of parts (base, command-line tools, build toolchain, Python and editor tooling, applications, serial ports, power and memory, logs and firewall, boot and login screen, desktop), then a review. Arrow keys move, Space ticks, the left and right arrows change step, and `q` quits without installing anything.
+
+- **Required parts** are marked `[■] required` and always installed. These are the parts the dotfiles can't work without, such as Oh My Zsh, `delta` (the git pager) and `fzf`.
+- **A part's needs** are ticked for you. Ticking Neovim ticks the tree-sitter CLI, which ticks Rust on a system whose glibc is too old for its prebuilt binary. A part pulled in that way shows `needed by Neovim` and stays ticked until nothing needs it.
+- **Defaults.** Everything is ticked, except the optional steps (applications and the desktop). An optional part that is installed already starts ticked, so an update run keeps it current. Unticking a part never uninstalls it.
+- **Versions.** A part with a version key in [`versions`](../versions) (LLVM, the clang compiler, the Arm toolchain, CMake, ninja, Ruff, KiCad and niri) shows its pin. `v` switches between the pin and `latest`, and `e` takes a version you type (`19` or `19.1.7` for LLVM, a series such as `9.0` for KiCad). A pick other than the pin is kept for this machine only, in `~/.config/dotfiles/versions` (LLVM's in `~/.config/llvm/version`, as `--llvm` writes it). Picking the pin again removes the override.
+- **The choice is saved** in `~/.config/dotfiles/components`, and `--setup` uses it from then on, so a later update run keeps the same parts. Delete the file to go back to the defaults.
+
+With no terminal (a script, a pipe), plain `./install.sh` only creates the symlinks, as before. `./install.sh --dry-run` shows what would run, in order, and installs nothing.
 
 ## Script flags
 
 | Flag | Description |
 |---|---|
-| _(none)_ | Create dotfile symlinks |
-| `--link` | The same as no flag |
-| `-s`, `--setup` | Full system bootstrap — packages, tools, shell, fonts, symlinks. It first asks whether to add the niri tiling session too (default no) |
+| _(none)_ | The [install menu](#the-install-menu) in a terminal. Without one, create dotfile symlinks |
+| `--link` | Create dotfile symlinks |
+| `-s`, `--setup` | The install without the menu (packages, tools, shell, fonts, symlinks). It uses this machine's saved choice, or the defaults when there is none |
+| `--with a,b`, `--without a,b`, `--only a,b` | Add parts to the choice, take parts out, or set it exactly. Parts are named by the ids `--components` lists. `--pin key=version` sets a version for this machine (`--pin llvm=19`, `--pin kicad=9.0`). The run prints the command that repeats it |
+| `--dry-run` | Show the parts and their order, and install nothing |
+| `--components` | List every part with its id |
 | `-c`, `--clean` | Remove all dotfile symlinks |
 | `-v`, `--verify` | Check the installed toolchain actually works |
 | `--theme` | Pick or re-apply the color theme and nothing else — the same step `--setup` ends with |
 | `--identity` | Set your git name and email, and pick the personal or work profile (`~/.zshrc.local`, `~/.ssh/config.local`), and nothing else |
-| `--niri` | Add the [niri](niri.md) tiling session to the login screen, beside GNOME: builds niri, xwayland-satellite and Waybar, installs the session's tools from apt, links its configs. The same as answering yes to `--setup`'s question, for a machine that's already set up. Once installed, `--setup` keeps it at the pinned versions without asking |
+| `--niri` | Add the [niri](niri.md) tiling session to the login screen, beside GNOME: builds niri, xwayland-satellite and Waybar, installs the session's tools from apt, links its configs. The same as ticking niri in the menu, for a machine that's already set up. Once installed, `--setup` keeps it at the pinned versions without asking |
 | `--llvm [version]` | Show or change which LLVM/Clang version the toolchain runs on this machine — see [Choosing an LLVM version](toolchain.md#choosing-an-llvm-version) |
+| `--kicad` | Install or update KiCad at the series `kicad` pins in `versions`, and nothing else |
 | `--ser2net` | Build the newest ser2net and gensio from source for `ports share`, and nothing else |
 | `--login-bg` | Put the current wallpaper behind the login screen after you change it, and nothing else |
 | `-h`, `--help` | Show usage |
 
-`--setup` adds the git-core PPA, runs `apt update && upgrade`, installs all tools listed below, sets Zsh as the default shell and Kitty as the default terminal, and sets up [serial port access](serial-ports.md). Safe to re-run — every step is skipped if already satisfied. Works from bash on a fresh machine. Log out and back in afterwards so the session starts with Zsh, then open Kitty. Tested from a fresh Ubuntu 26.04 install. Used daily on 24.04.
+`--setup` adds the git-core PPA, runs `apt update && upgrade`, installs the tools listed below that you picked in the menu (all of them by default, apart from the optional applications and desktop), sets Zsh as the default shell and Kitty as the default terminal, and sets up [serial port access](serial-ports.md). Safe to re-run — every step is skipped if already satisfied. Works from bash on a fresh machine. Log out and back in afterwards so the session starts with Zsh, then open Kitty. Tested from a fresh Ubuntu 26.04 install. Used daily on 24.04.
 
 `--setup` ends with the same checks `--verify` runs on its own. They exercise the tools rather than just looking for them on `PATH` — compile and run C and C++ with both gcc and clang, cross-compile a bare-metal Arm program and link it against newlib, drive `clangd`, build a throwaway CMake project with Ninja, confirm every tool is at its [pinned version](toolchain.md#pinned-tool-versions), scan for dangling symlinks, check every config link (and the niri session's, where it is installed) still points at its repo file, and check the theme's links point at the current theme. A failed check is an `✗` line and a non-zero exit, so a run can't report success over a broken toolchain. Needs no sudo.
 
@@ -71,7 +87,6 @@ At the end of `--setup` you are asked for your git name and email, which go into
 | [fd](https://github.com/sharkdp/fd) | latest | Fast, `.gitignore`-aware file finder used by Telescope and fzf (GitHub release, whose binary is named `fd` directly, no `fdfind` symlink needed) |
 | [zoxide](https://github.com/ajeetdsouza/zoxide) | latest | Smarter `cd` that learns your most-used directories (GitHub release) |
 | [direnv](https://direnv.net/) | latest | Loads and unloads a directory's `.envrc` as you `cd` in and out. Powerlevel10k already has a segment for it (GitHub release) |
-| [just](https://github.com/casey/just) | latest | Runs a project's recipes (build, flash, test, …) from its `justfile`. Tab completes recipe names (GitHub release) |
 | [dust](https://github.com/bootandy/dust) | latest | `du` with a tree and bars, biggest first (GitHub release) |
 | [duf](https://github.com/muesli/duf) | latest | `df` as a readable table of disks (GitHub `.deb`) |
 | [yazi](https://github.com/sxyazi/yazi) | latest | Terminal file manager with image, PDF and video previews drawn through Kitty's graphics protocol. Start it with `y`, which leaves the shell in the directory you quit in. `Enter` goes into a directory rather than opening it in nvim (the official smart-enter plugin, vendored in `.config/yazi/plugins`) (GitHub release, with its `ya` plugin manager). Colours follow the theme picker: yazi's official flavors, and gruvbox-dark.yazi for Gruvbox |
@@ -126,6 +141,7 @@ All of these but gh and the Bitwarden CLI can be pinned in `versions` under thei
 | [Neovim](https://neovim.io/) | pinned `v0.12.6` | Code editor (release tarball). Pinned, not latest — see [Why Neovim is pinned](neovim.md#why-neovim-is-pinned) |
 | [Visual Studio Code](https://code.visualstudio.com/) | latest | Code editor (Microsoft apt repo) |
 | [Claude Code](https://claude.ai/code) | latest | Anthropic AI CLI (native installer in `~/.local/bin`, with auto-updates and no sudo) |
+| [KiCad](https://www.kicad.org/) | 10.0 | Electronics design suite, from [KiCad's own PPA](https://launchpad.net/~kicad) for the series `kicad` pins in `versions` (`latest` takes the newest series the PPA has for this Ubuntu). Moving to another series swaps the PPA, and the normal `apt upgrade` in `--setup` then keeps it current. apt can't move KiCad down a series, so remove it first for that. Also `./install.sh --kicad` alone |
 
 **Serial ports** — see [Serial ports](serial-ports.md)
 
@@ -172,6 +188,8 @@ These files are **not** tracked in dotfiles — they are machine-specific and ge
 | `~/.zshrc.local` | Shell overrides for this machine (copied from a profile template) |
 | `~/.ssh/config.local` | SSH hosts for this machine (copied from a profile template), read before the shared `~/.ssh/config` — see [SSH](ssh.md) |
 | `~/.zprofile` | Gets one marked line from `install.sh` that puts `~/.local/bin` and kitty on the PATH of the desktop session, which starts through a zsh login shell and never reads `~/.zshrc`. The rest of the file is yours |
+| `~/.config/dotfiles/components` | The parts the [install menu](#the-install-menu) picked, one `+id` or `-id` per line. `--setup` keeps exactly these up to date. Delete it to go back to the defaults |
+| `~/.config/dotfiles/versions` | Version overrides for this machine, in the format of the repo's `versions` file. The menu's version picks and `--pin` write it |
 | `~/.config/niri/local.kdl` | niri settings for this machine: the keyboard layout (`--niri` copies GNOME's) and monitor positions — see [niri](niri.md#this-machines-settings) |
 | `~/.config/gtk-3.0/session.css`, `~/.config/gtk-4.0/session.css` | Links the repo's two `gtk.css` import. `--niri` makes each point at `/dev/null` when there is none yet. At each login niri points them at `frosted.css` and GNOME back at `/dev/null`, so `install.sh` never replaces one that exists |
 | `~/.claude/settings.json` | Claude Code settings: your model, effort, theme, permissions. A plain file, **not** a symlink: `install.sh` overlays the repo's stable `.claude/settings.base.json` (env, hooks, status line, plugins) onto it, so changing the model or theme never dirties the repo. Repo keys win. To change a hook, edit the base file and re-run `./install.sh`. The merge never removes anything. A key or permission rule deleted from `settings.base.json` stays in each machine's `settings.json` until you remove it there by hand |

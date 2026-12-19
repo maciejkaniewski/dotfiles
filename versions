@@ -12,6 +12,7 @@ arm-gcc=15.3.rel1  # Arm GNU Toolchain release; its GCC reports 15.3.1
 cmake=4.4.2
 ninja=1.13.2
 ruff=0.16.1        # formatter output changes between releases; projects require exactly this one
+kicad=10.0         # KiCad series from its own PPA, and "latest" takes the newest series it has for this Ubuntu
 
 # Powerlevel10k and the Oh My Zsh plugins, by commit (full hash). --setup checks
 # each clone out at exactly this commit; "latest" follows upstream's newest.

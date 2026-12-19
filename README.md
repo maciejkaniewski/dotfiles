@@ -26,7 +26,7 @@ A Linux development environment for embedded C/C++ and Python, set up by one scr
 | AI | [Claude Code](https://claude.ai/code) |
 | Git | [delta](https://github.com/dandavison/delta), [difftastic](https://github.com/Wilfred/difftastic), [lazygit](https://github.com/jesseduffield/lazygit), [gh](https://cli.github.com/), [glab](https://gitlab.com/gitlab-org/cli) |
 | Search and files | [fzf](https://github.com/junegunn/fzf), [ripgrep](https://github.com/BurntSushi/ripgrep), [fd](https://github.com/sharkdp/fd), [bat](https://github.com/sharkdp/bat), [eza](https://github.com/eza-community/eza), [zoxide](https://github.com/ajeetdsouza/zoxide), [yazi](https://github.com/sxyazi/yazi) |
-| Build | LLVM/clang, Arm GNU Toolchain, CMake, Ninja, Meson, Rust, [just](https://github.com/casey/just) |
+| Build | LLVM/clang, Arm GNU Toolchain, CMake, Ninja, Meson, Rust |
 | Python | [uv](https://docs.astral.sh/uv/), [Ruff](https://github.com/astral-sh/ruff), [basedpyright](https://github.com/DetachHead/basedpyright) |
 | Desktop | GNOME, or the [niri](https://github.com/niri-wm/niri) scrolling-tiling session with [Waybar](https://github.com/Alexays/Waybar), opt-in |
 | Fonts | [FiraCode Nerd Font](https://github.com/ryanoasis/nerd-fonts) (terminal and editors, with ligatures), [Maple Mono NL](https://github.com/subframe7536/maple-font) (cursive italics in kitty) |
@@ -36,19 +36,21 @@ A Linux development environment for embedded C/C++ and Python, set up by one scr
 ```bash
 git clone https://github.com/maciejkaniewski/dotfiles.git ~/dotfiles
 cd ~/dotfiles
-./install.sh -s        # full setup on a fresh machine (asks for sudo once)
+./install.sh           # pick what to install in the menu (asks for sudo once)
 ```
 
 Then log out and back in, so the session starts with zsh, and open kitty. Near the end, setup asks for your git name and email and for a personal or work profile. Nothing in the repo is tied to one person.
 
 | Command | What it does |
 |---|---|
-| `./install.sh -s` | Full setup: packages, tools, shell, fonts, configs and theme, then `--verify` |
-| `./install.sh` | Link the configs only |
+| `./install.sh` | The install menu. Pick the parts, then packages, tools, shell, fonts, configs and theme, then `--verify`. Without a terminal it links the configs only |
+| `./install.sh -s` | The same install without the menu, on this machine's saved choice or the defaults |
+| `./install.sh --dry-run` | Show what an install would do, and change nothing |
 | `./install.sh -v` | Check that the installed toolchain works (no sudo) |
 | `./install.sh --theme` | Pick or re-apply the colour theme |
 | `./install.sh --identity` | Set your git name and email, and the personal or work profile |
-| `./install.sh --niri` | Add the niri tiling session to the login screen (`--setup` also offers it) |
+| `./install.sh --niri` | Add the niri tiling session to the login screen (the menu offers it too) |
+| `./install.sh --kicad` | Install or update KiCad |
 | `./install.sh --llvm [version]` | Show or change the LLVM version |
 | `./install.sh --ser2net` | Build ser2net and gensio from source, for `ports share` |
 | `./install.sh --login-bg` | Put the current wallpaper behind the login screen |

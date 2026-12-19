@@ -41,6 +41,8 @@ SPIN_ERR_DETAIL=""
 # package database in a far worse state than a leaked temp file.
 SCRIPT_TMPDIR=$(mktemp -d)
 cleanup_tmp() {
+  # Ctrl-C in the install menu must give the terminal back as it was.
+  declare -F menu_leave >/dev/null && menu_leave
   [[ -n "$SCRIPT_TMPDIR" && -d "$SCRIPT_TMPDIR" ]] && rm -rf "$SCRIPT_TMPDIR"
   return 0   # never let cleanup influence the script's exit status
 }
@@ -724,7 +726,6 @@ RELEASES=(
   'fd|fd --version|github_latest sharkdp/fd|https://github.com/sharkdp/fd/releases/download/v$v/fd-v$v-$ARCH_GENERIC-unknown-linux-gnu.tar.gz|fd-v$v-$ARCH_GENERIC-unknown-linux-gnu/fd'
   'zoxide|zoxide --version|github_latest ajeetdsouza/zoxide|https://github.com/ajeetdsouza/zoxide/releases/download/v$v/zoxide-$v-$ARCH_GENERIC-unknown-linux-musl.tar.gz|zoxide'
   'direnv|direnv version|github_latest direnv/direnv|https://github.com/direnv/direnv/releases/download/v$v/direnv.linux-$ARCH_DEB|direnv'
-  'just|just --version|github_latest casey/just|https://github.com/casey/just/releases/download/$v/just-$v-$ARCH_GENERIC-unknown-linux-musl.tar.gz|just'
   'dust|dust --version|github_latest bootandy/dust|https://github.com/bootandy/dust/releases/download/v$v/dust-v$v-$ARCH_GENERIC-unknown-linux-musl.tar.gz|dust-v$v-$ARCH_GENERIC-unknown-linux-musl/dust'
   'duf|duf --version|github_latest muesli/duf|https://github.com/muesli/duf/releases/download/v$v/duf_${v}_linux_$ARCH_DEB.deb|'
   'yazi|yazi --version|github_latest sxyazi/yazi|https://github.com/sxyazi/yazi/releases/download/v$v/yazi-$ARCH_GENERIC-unknown-linux-musl.zip|yazi-$ARCH_GENERIC-unknown-linux-musl/yazi yazi-$ARCH_GENERIC-unknown-linux-musl/ya'
@@ -2010,6 +2011,7 @@ install_ser2net() {
 
 cmd_ser2net() {
   banner
+  comp_remember ser2net
   section "ser2net (for ports share)"
   sudo -v || { log_error "sudo" "authentication failed — cannot continue"; return 1; }
   install_ser2net
@@ -3295,6 +3297,7 @@ mako_unit_off() {
 cmd_niri() {
   echo
   banner
+  comp_remember niri
   section "niri desktop"
   # sudo -n first: with a NOPASSWD rule, sudo -v can still insist on a password.
   sudo -n true 2>/dev/null || sudo -v || { log_error "sudo" "authentication failed — cannot continue"; return 1; }
@@ -3821,46 +3824,57 @@ verify_err()      { sed 's/^[^:]*: line [0-9]*: //' "$1" 2>/dev/null | grep -v '
 verify_err_last() { sed 's/^[^:]*: line [0-9]*: //' "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -1; }
 
 verify_versions() {
-  local t
-  for t in gcc g++ clang clang++ cmake ninja arm-none-eabi-gcc; do
+  local t pair key id pin have off=""
+  for t in gcc g++; do
     command_exists "$t" || { echo "$t not found on PATH"; return 1; }
+  done
+  for pair in clang:clang clang:clang++ cmake:cmake ninja:ninja armgcc:arm-none-eabi-gcc; do
+    comp_wanted "${pair%%:*}" || continue
+    command_exists "${pair#*:}" || { echo "${pair#*:} not found on PATH"; return 1; }
   done
   # A pin that isn't what's installed means a build here no longer matches
   # the other machines. LLVM's pin is checked in verify_clang_tools.
-  local key pin have off=""
-  for key in arm-gcc cmake ninja uv clang ruff; do
+  for pair in arm-gcc:armgcc cmake:cmake ninja:ninja uv:uv clang:clang ruff:ruff; do
+    key=${pair%%:*}; id=${pair#*:}
+    comp_wanted "$id" || continue
     pin=$(tool_pin "$key"); [[ -n "$pin" ]] || continue
     have=$(tool_installed_version "$key")
     [[ "$have" == "$pin" ]] || off+="$key ${have:-missing} (pinned $pin), "
   done
   [[ -z "$off" ]] || { echo "not at the pinned version: ${off%, } — run ./install.sh --setup"; return 1; }
-  local pinned=""; [[ -n "$(llvm_pin)" ]] && pinned=" (pinned)"
-  printf 'gcc %s · clang %s%s · cmake %s · ninja %s · arm %s' \
-    "$(gcc -dumpfullversion 2>/dev/null)" \
-    "$(clang --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+' | head -1)" "$pinned" \
-    "$(cmake --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+')" \
-    "$(ninja --version 2>/dev/null)" \
-    "$(arm-none-eabi-gcc -dumpfullversion 2>/dev/null)"
+  local out pinned=""
+  out="gcc $(gcc -dumpfullversion 2>/dev/null)"
+  [[ -n "$(llvm_pin)" ]] && pinned=" (pinned)"
+  comp_wanted clang && out+=" · clang $(clang --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+' | head -1)$pinned"
+  comp_wanted cmake && out+=" · cmake $(cmake --version 2>/dev/null | head -1 | grep -oP '\d+\.\d+\.\d+')"
+  comp_wanted ninja && out+=" · ninja $(ninja --version 2>/dev/null)"
+  comp_wanted armgcc && out+=" · arm $(arm-none-eabi-gcc -dumpfullversion 2>/dev/null)"
+  printf '%s' "$out"
 }
 
-# Compiles AND runs, asserting the exit code: a toolchain can link a binary
-# that dies instantly on a missing shared library, which a compile-only check
-# reports as success.
 verify_native_compile() {
   local d="$VERIFY_TMP" cc rc
-  for cc in gcc clang; do
+  local -a ccs=(gcc) cxxs=(g++)
+  local say='gcc, g++'
+  # clang comes from the clang part or from /opt/llvm, lld only from LLVM tools.
+  if comp_wanted clang || comp_wanted llvm; then ccs+=(clang); cxxs+=(clang++); say+=', clang, clang++'; fi
+  for cc in "${ccs[@]}"; do
     "$cc" "$d/t.c" -o "$d/native" 2>"$d/err" || { echo "$cc: $(verify_err "$d/err")"; return 1; }
     "$d/native"; rc=$?
     (( rc == 42 )) || { echo "$cc built a binary that exited $rc, expected 42"; return 1; }
   done
-  for cc in g++ clang++; do
+  for cc in "${cxxs[@]}"; do
     "$cc" "$d/t.cpp" -o "$d/native" 2>"$d/err" || { echo "$cc: $(verify_err "$d/err")"; return 1; }
     "$d/native"; rc=$?
     (( rc == 42 )) || { echo "$cc built a binary that exited $rc, expected 42"; return 1; }
   done
-  clang -fuse-ld=lld "$d/t.c" -o "$d/native" 2>"$d/err" \
-    || { echo "clang -fuse-ld=lld: $(verify_err "$d/err")"; return 1; }
-  echo 'gcc, g++, clang, clang++ compile and run; lld links'
+  say+=' compile and run'
+  if comp_wanted llvm; then
+    clang -fuse-ld=lld "$d/t.c" -o "$d/native" 2>"$d/err" \
+      || { echo "clang -fuse-ld=lld: $(verify_err "$d/err")"; return 1; }
+    say+='. lld links'
+  fi
+  echo "$say"
 }
 
 verify_arm_cross() {
@@ -3958,38 +3972,51 @@ verify_cmake_ninja() {
 }
 
 verify_cli_tools() {
-  local d="$VERIFY_TMP" t
-  for t in bat delta fzf rg fd jq eza zoxide direnv dust duf yazi btop lazygit glab gh tree-sitter bw uv nvim ports git-lfs lua-language-server difft just; do
+  local d="$VERIFY_TMP" t pair id
+  local -a seen=()
+  # Part id and the command it puts on PATH. Only the parts in this run count.
+  for pair in bat:bat delta:delta fzf:fzf ripgrep:rg fd:fd jq:jq eza:eza zoxide:zoxide direnv:direnv \
+      dust:dust duf:duf yazi:yazi btop:btop lazygit:lazygit glab:glab gh:gh tree-sitter:tree-sitter \
+      bw:bw uv:uv nvim:nvim serial:ports luals:lua-language-server difftastic:difft; do
+    id=${pair%%:*}; t=${pair#*:}
+    comp_wanted "$id" || continue
     command_exists "$t" || { echo "$t not found on PATH"; return 1; }
+    seen+=("$t")
   done
+  command_exists git-lfs || { echo 'git-lfs not found on PATH'; return 1; }
   # On PATH is not enough: a prebuilt linked against a newer glibc than the
   # host's is found fine and then dies on startup.
-  tree-sitter --version >/dev/null 2>&1        || { echo "tree-sitter won't run: $(tree-sitter --version 2>&1 | head -1)"; return 1; }
-  bw --version >/dev/null 2>&1                 || { echo "bw won't run: $(bw --version 2>&1 | head -1)"; return 1; }
-  uv --version >/dev/null 2>&1                 || { echo "uv won't run: $(uv --version 2>&1 | head -1)"; return 1; }
-  for t in dust duf yazi glab gh difft just; do
+  comp_wanted tree-sitter && { tree-sitter --version >/dev/null 2>&1 || { echo "tree-sitter won't run: $(tree-sitter --version 2>&1 | head -1)"; return 1; }; }
+  comp_wanted bw && { bw --version >/dev/null 2>&1 || { echo "bw won't run: $(bw --version 2>&1 | head -1)"; return 1; }; }
+  comp_wanted uv && { uv --version >/dev/null 2>&1 || { echo "uv won't run: $(uv --version 2>&1 | head -1)"; return 1; }; }
+  for pair in dust:dust duf:duf yazi:yazi glab:glab gh:gh difftastic:difft; do
+    comp_wanted "${pair%%:*}" || continue
+    t=${pair#*:}
     "$t" --version >/dev/null 2>&1             || { echo "$t won't run: $("$t" --version 2>&1 | head -1)"; return 1; }
   done
-  direnv version >/dev/null 2>&1               || { echo "direnv won't run: $(direnv version 2>&1 | head -1)"; return 1; }
-  rg -q needle "$d/hay"                        || { echo 'rg matched nothing in a file that contains the pattern'; return 1; }
-  [[ -n "$(fd -t f hay "$d" 2>/dev/null)" ]]   || { echo 'fd found no file that exists'; return 1; }
-  printf '{"a":1}' | jq -e '.a == 1' >/dev/null 2>&1 || { echo 'jq filter returned the wrong result'; return 1; }
-  printf 'x\n' | bat --plain >/dev/null 2>&1   || { echo 'bat failed to render'; return 1; }
-  printf 'a\nb\n' | fzf --filter=a >/dev/null 2>&1 || { echo 'fzf --filter failed'; return 1; }
-  eza "$d" >/dev/null 2>&1                     || { echo 'eza failed to list a directory'; return 1; }
-  nvim --headless +q >/dev/null 2>&1           || { echo 'nvim failed to start headless'; return 1; }
-  ports >/dev/null 2>&1                        || { echo "ports failed: $(ports 2>&1 | head -1)"; return 1; }
+  comp_wanted direnv && { direnv version >/dev/null 2>&1 || { echo "direnv won't run: $(direnv version 2>&1 | head -1)"; return 1; }; }
+  comp_wanted ripgrep && { rg -q needle "$d/hay" || { echo 'rg matched nothing in a file that contains the pattern'; return 1; }; }
+  comp_wanted fd && { [[ -n "$(fd -t f hay "$d" 2>/dev/null)" ]] || { echo 'fd found no file that exists'; return 1; }; }
+  comp_wanted jq && { printf '{"a":1}' | jq -e '.a == 1' >/dev/null 2>&1 || { echo 'jq filter returned the wrong result'; return 1; }; }
+  comp_wanted bat && { printf 'x\n' | bat --plain >/dev/null 2>&1 || { echo 'bat failed to render'; return 1; }; }
+  comp_wanted fzf && { printf 'a\nb\n' | fzf --filter=a >/dev/null 2>&1 || { echo 'fzf --filter failed'; return 1; }; }
+  comp_wanted eza && { eza "$d" >/dev/null 2>&1 || { echo 'eza failed to list a directory'; return 1; }; }
+  comp_wanted nvim && { nvim --headless +q >/dev/null 2>&1 || { echo 'nvim failed to start headless'; return 1; }; }
+  comp_wanted serial && { ports >/dev/null 2>&1 || { echo "ports failed: $(ports 2>&1 | head -1)"; return 1; }; }
   # kitty --version runs without them; only opening a window loads the GLFW
   # backends, so a missing X11/Wayland library shows up only at first launch.
   local so missing
-  for so in "$HOME"/.local/kitty.app/lib/kitty-extensions/kitty.glfw-*.so; do
-    [[ -e "$so" ]] || continue
-    missing=$(ldd "$so" 2>/dev/null | awk '/not found/ {print $1}' | tr '\n' ' ')
-    [[ -z "$missing" ]] || { echo "kitty cannot open a window: ${missing% } missing (run --setup)"; return 1; }
-  done
+  if comp_wanted kitty; then
+    for so in "$HOME"/.local/kitty.app/lib/kitty-extensions/kitty.glfw-*.so; do
+      [[ -e "$so" ]] || continue
+      missing=$(ldd "$so" 2>/dev/null | awk '/not found/ {print $1}' | tr '\n' ' ')
+      [[ -z "$missing" ]] || { echo "kitty cannot open a window: ${missing% } missing (run --setup)"; return 1; }
+    done
+  fi
   git lfs version >/dev/null 2>&1              || { echo "git-lfs won't run: $(git lfs version 2>&1 | head -1)"; return 1; }
-  lua-language-server --version >/dev/null 2>&1 || { echo "lua-language-server won't run: $(lua-language-server --version 2>&1 | head -1)"; return 1; }
-  echo 'bat, delta, fzf, rg, fd, jq, eza, zoxide, direnv, dust, duf, yazi, btop, lazygit, glab, gh, tree-sitter, bw, uv, nvim, ports, git-lfs, lua-language-server, difft, just all run; kitty can open a window'
+  comp_wanted luals && { lua-language-server --version >/dev/null 2>&1 || { echo "lua-language-server won't run: $(lua-language-server --version 2>&1 | head -1)"; return 1; }; }
+  local list; list=$(IFS=,; echo "${seen[*]}"); list=${list//,/, }
+  echo "${list}${list:+, }git-lfs all run$(comp_wanted kitty && echo '. kitty can open a window')"
 }
 
 # A plugin off its pinned commit means this shell runs different plugin code
@@ -4169,9 +4196,18 @@ verify_zram() {
 }
 
 verify_logs_firewall() {
-  cmp -s "$DOTFILES/$JOURNAL_CAP" "/$JOURNAL_CAP" || { echo "/$JOURNAL_CAP missing or out of date (run --setup)"; return 1; }
-  grep -qx 'ENABLED=yes' /etc/ufw/ufw.conf 2>/dev/null || { echo 'ufw is off (run --setup, or: sudo ufw enable)'; return 1; }
-  echo "journal capped at 500M; ufw on, incoming blocked by default"
+  local out=()
+  if comp_wanted journal; then
+    cmp -s "$DOTFILES/$JOURNAL_CAP" "/$JOURNAL_CAP" || { echo "/$JOURNAL_CAP missing or out of date (run --setup)"; return 1; }
+    out+=("journal capped at 500M")
+  fi
+  if comp_wanted ufw; then
+    grep -qx 'ENABLED=yes' /etc/ufw/ufw.conf 2>/dev/null || { echo 'ufw is off (run --setup, or: sudo ufw enable)'; return 1; }
+    out+=("ufw on, incoming blocked by default")
+  fi
+  local joined="${out[0]}" i
+  for i in "${out[@]:1}"; do joined+=", $i"; done
+  echo "$joined"
 }
 
 # Only where --setup took over GRUB_THEME: grub.cfg loads the fixed folder, and
@@ -4225,45 +4261,690 @@ verify_install() {
 
   vcheck "toolchains"        verify_versions
   vcheck "native compile"    verify_native_compile
-  vcheck "ARM cross-compile" verify_arm_cross
-  vcheck "clang tools"       verify_clang_tools
-  vcheck "libclang"          verify_libclang
-  vcheck "cmake + ninja"     verify_cmake_ninja
+  comp_wanted armgcc && vcheck "ARM cross-compile" verify_arm_cross
+  comp_wanted llvm && vcheck "clang tools"       verify_clang_tools
+  comp_wanted llvm && comp_wanted clang && vcheck "libclang"          verify_libclang
+  comp_wanted cmake && comp_wanted ninja && vcheck "cmake + ninja"     verify_cmake_ninja
   vcheck "CLI tools"         verify_cli_tools
   vcheck "zsh plugins"       verify_zsh_plugins
   vcheck "symlinks"          verify_symlinks
   vcheck "dotfile links"     verify_links
   vcheck "theme links"       verify_theme_links
-  vcheck "serial ports"      verify_serial_access
-  vcheck "ser2net"           verify_ser2net
+  comp_wanted serial && vcheck "serial ports"      verify_serial_access
+  comp_wanted ser2net && vcheck "ser2net"           verify_ser2net
   epp_rule_wanted && vcheck "CPU power rule" verify_amd_epp
   pkg_installed zram-tools && vcheck "zram swap" verify_zram
-  vcheck "logs + firewall"   verify_logs_firewall
+  { comp_wanted journal || comp_wanted ufw; } && vcheck "logs + firewall"   verify_logs_firewall
   grub_theme_managed && vcheck "GRUB theme" verify_grub_theme
   splash_managed && vcheck "boot splash" verify_boot_splash
   login_bg_managed && vcheck "login screen" verify_login_background
-  [[ -x "$NIRI_BIN" ]] && vcheck "niri desktop" verify_niri
-  vcheck "shell lint"        verify_shell_lint
+  comp_wanted niri && [[ -x "$NIRI_BIN" ]] && vcheck "niri desktop" verify_niri
+  comp_wanted shellcheck && vcheck "shell lint"        verify_shell_lint
   vcheck "dpkg state"        verify_dpkg_state
 
   rm -rf "$VERIFY_TMP"; VERIFY_TMP=""
 }
 
+# ── Components and the install menu ─────────────────────────────────────────────
+# One row per part of the setup, in the order --setup runs them (apt first,
+# Rust before tree-sitter, uv before the tools it installs, Oh My Zsh before the
+# symlinks). The menu shows them by step instead, in COMP_STEPS order. A row is
+#   id|step|label|detail|needs|flags|probe|run|section|version key
+# needs    comma list of ids this part cannot work without. "rust@oldglibc"
+#          counts only where glibc is older than 2.39.
+# flags    L the dotfiles can't work without it, so it is always installed.
+#          O optional. Off by default unless it is installed already, so an
+#            update run never stops keeping an installed part current.
+# probe    a command that succeeds when the part is installed.
+# run      what --setup calls, empty for steps that always run on their own.
+# section  the heading its run prints under.
+# version key  the key in the versions file that pins it ("llvm" has its own
+#          file, see llvm_pin).
+# Details carry no colon and no semicolon. The menu and --help print them.
+COMP_STEPS=("Base" "Command-line tools" "Build toolchain" "Python and editor tooling"
+  "Applications" "Serial ports" "Power and memory" "Logs and firewall"
+  "Boot and login screen" "Desktop")
+COMPONENTS=(
+  'apt|Base|System packages|git, curl, unzip, zsh, build tools||L|||System update|'
+  'links|Base|Dotfile symlinks|every config, linked from this repo||L|||Dotfile symlinks|'
+  'bat|Command-line tools|bat|the zsh-bat plugin, fzf previews||L|command_exists bat|install_release bat|Command-line tools|'
+  'delta|Command-line tools|delta|git pager, set in .gitconfig||L|command_exists delta|install_release delta|Command-line tools|'
+  'difftastic|Command-line tools|difftastic|syntax-aware diffs, git dft|||command_exists difft|install_release difftastic|Command-line tools|'
+  'fzf|Command-line tools|fzf|.zshrc and fzf-tab use it||L|command_exists fzf|install_release fzf|Command-line tools|'
+  'eza|Command-line tools|eza|ls with icons, fzf previews|||command_exists eza|install_release eza|Command-line tools|'
+  'ripgrep|Command-line tools|ripgrep|fast recursive search|||command_exists rg|install_release ripgrep|Command-line tools|'
+  'fd|Command-line tools|fd|fast find, the fzf backend|||command_exists fd|install_release fd|Command-line tools|'
+  'zoxide|Command-line tools|zoxide|smarter cd|||command_exists zoxide|install_release zoxide|Command-line tools|'
+  'direnv|Command-line tools|direnv|loads .envrc on cd|||command_exists direnv|install_release direnv|Command-line tools|'
+  'dust|Command-line tools|dust|du with a tree|||command_exists dust|install_release dust|Command-line tools|'
+  'duf|Command-line tools|duf|df as a table|||command_exists duf|install_release duf|Command-line tools|'
+  'yazi|Command-line tools|yazi|terminal file manager|||command_exists yazi|install_release yazi|Command-line tools|'
+  'btop|Command-line tools|btop|resource monitor|||command_exists btop|install_release btop|Command-line tools|'
+  'jq|Command-line tools|jq|Claude Code status line reads JSON|||command_exists jq|install_release jq|Command-line tools|'
+  'lazygit|Command-line tools|lazygit|terminal UI for git|||command_exists lazygit|install_release lazygit|Command-line tools|'
+  'glab|Command-line tools|glab|GitLab CLI|||command_exists glab|install_release glab|Command-line tools|'
+  'gh|Command-line tools|gh|GitHub CLI|||command_exists gh|install_gh|Command-line tools|'
+  'bw|Command-line tools|Bitwarden CLI|git credential helper for HTTPS remotes|||command_exists bw|install_bw|Command-line tools|'
+  'uv|Python and editor tooling|uv|Python versions, projects and venvs|||command_exists uv|install_uv|Python|'
+  'cmake|Build toolchain|CMake|build system generator|||command_exists cmake|install_cmake|Build toolchain|cmake'
+  'ninja|Build toolchain|ninja|build system, used with CMake|||command_exists ninja|install_release ninja|Build toolchain|ninja'
+  'meson|Build toolchain|Meson|build system, used for the niri builds|uv||command_exists meson|install_uv_tool meson Meson|Build toolchain|'
+  'armgcc|Build toolchain|ARM GNU Toolchain|arm-none-eabi gcc and gdb|||command_exists arm-none-eabi-gcc|install_arm_gcc|Build toolchain|arm-gcc'
+  'llvm|Build toolchain|LLVM tools|clangd, clang-format, clang-tidy and lld|||command_exists clangd|install_llvm_clang_tools\nllvm_libstdcxx|Build toolchain|llvm'
+  'clang|Build toolchain|clang compiler|clang and clang++, C23 needs 19 or newer|||command_exists clang|install_clang_compiler\nensure_clang_libstdcxx|Build toolchain|clang'
+  'rust|Build toolchain|Rust|rustup, stable|||[[ -x $HOME/.cargo/bin/rustc ]]|install_rust|Build toolchain|'
+  'tree-sitter|Python and editor tooling|tree-sitter CLI|compiles parsers, built with cargo on older systems|rust@oldglibc||command_exists tree-sitter|install_tree_sitter_cli|Editor tooling|'
+  'ruff|Python and editor tooling|Ruff|Python linter and formatter|uv||command_exists ruff|install_uv_tool ruff Ruff|Editor tooling|ruff'
+  'basedpyright|Python and editor tooling|basedpyright|Python type checker|uv||command_exists basedpyright|install_uv_tool basedpyright basedpyright|Editor tooling|'
+  'shellcheck|Python and editor tooling|shellcheck|shell linter, --verify runs it|uv||command_exists shellcheck|install_uv_tool shellcheck-py shellcheck|Editor tooling|'
+  'stylua|Python and editor tooling|StyLua|Lua formatter|||command_exists stylua|install_release StyLua|Editor tooling|'
+  'luals|Python and editor tooling|lua-language-server|Lua language server for Neovim|||command_exists lua-language-server|install_lua_language_server\nremove_mason|Editor tooling|'
+  'omz|Base|Oh My Zsh|the zsh framework .zshrc loads||L|[[ -d $HOME/.oh-my-zsh ]]|install_omz|Shell and fonts|'
+  'zshp|Base|Zsh plugins|Powerlevel10k, autosuggestions, fzf-tab and more|omz|L||install_omz_plugins|Shell and fonts|'
+  'fonts|Base|Fonts|FiraCode Nerd Font and Maple Mono NL|||probe_fonts|install_fonts|Shell and fonts|'
+  'kitty|Applications|Kitty|GPU terminal, set as the default terminal||O|[[ -x $HOME/.local/kitty.app/bin/kitty ]]|install_kitty|Applications|'
+  'nvim|Applications|Neovim|pinned release, treesitter needs 0.12 or newer|tree-sitter,ripgrep|O|command_exists nvim|install_neovim|Applications|'
+  'vscode|Applications|Visual Studio Code|Microsoft apt repo||O|command_exists code|install_vscode|Applications|'
+  'claude|Applications|Claude Code|native installer, updates itself|jq|O|command_exists claude|install_claude|Applications|'
+  'kicad|Applications|KiCad|from the official KiCad PPA, series set by kicad in versions||O|pkg_installed kicad|install_kicad|Applications|kicad'
+  'serial|Serial ports|Serial port access|dialout group, FTDI rule and the ports tool|||probe_serial|install_serial_access|Serial ports|'
+  'ser2net|Serial ports|ser2net|newest build from source, for ports share|serial||[[ -x /usr/local/sbin/ser2net ]]|install_ser2net|Serial ports|'
+  'epp|Power and memory|CPU power rule|AMD laptops only, follows the power profile|||[[ -e /etc/udev/rules.d/99-amd-epp.rules ]]|install_amd_epp|Power and memory|'
+  'zram|Power and memory|zram swap|compressed swap in RAM|||pkg_installed zram-tools|install_zram|Power and memory|'
+  'journal|Logs and firewall|Journal cap|system logs kept to 500M|||[[ -e /etc/systemd/journald.conf.d/50-max-size.conf ]]|install_journal_cap|Logs and firewall|'
+  'ufw|Logs and firewall|Firewall|ufw, incoming blocked|||command_exists ufw|install_firewall|Logs and firewall|'
+  'grub|Boot and login screen|GRUB theme|boot menu in the theme colours|||grub_theme_managed|install_grub_theme|Boot menu, splash and login screen|'
+  'splash|Boot and login screen|Boot splash|Plymouth, carries on from the menu|||splash_managed|install_boot_splash|Boot menu, splash and login screen|'
+  'loginbg|Boot and login screen|Login background|the wallpaper behind the login screen|||login_bg_managed|install_login_background|Boot menu, splash and login screen|'
+  'niri|Desktop|niri session|niri, Waybar, fuzzel and swaylock built from source|uv,ninja,rust,kitty,jq,fonts|O|[[ -x $NIRI_BIN ]]|install_niri_desktop|niri desktop|niri'
+)
+
+COMP_IDS=()
+declare -A C_STEP C_LABEL C_DETAIL C_NEEDS C_FLAGS C_PROBE C_RUN C_SECTION C_VKEY
+declare -A SEL VER WHY ON NEEDS_NOW INST REPO_PIN
+COMP_SELECTION_FILE="$HOME/.config/dotfiles/components"
+
+# clang from /opt/llvm needs GCC's C++ headers too. With the clang part in the
+# run, its own step installs them.
+llvm_libstdcxx() { comp_on clang || ensure_clang_libstdcxx; }
+
+comp_load() {
+  local row id step label detail needs flags probe run sec vkey
+  COMP_IDS=()
+  for row in "${COMPONENTS[@]}"; do
+    # A run is one command, or several joined by the two characters \n.
+    IFS='|' read -r id step label detail needs flags probe run sec vkey <<<"$row"
+    COMP_IDS+=("$id")
+    C_STEP[$id]=$step; C_LABEL[$id]=$label; C_DETAIL[$id]=$detail; C_NEEDS[$id]=$needs
+    C_FLAGS[$id]=$flags; C_PROBE[$id]=$probe; C_RUN[$id]=${run//\\n/;}; C_SECTION[$id]=$sec; C_VKEY[$id]=$vkey
+  done
+  # Slow lookups are made once here and not at every redraw of the menu.
+  local n key old=false
+  glibc_old && old=true
+  for id in "${COMP_IDS[@]}"; do
+    NEEDS_NOW[$id]=" "
+    for n in ${C_NEEDS[$id]//,/ }; do
+      if [[ "$n" == *@oldglibc ]]; then $old && NEEDS_NOW[$id]+="${n%@oldglibc} "; else NEEDS_NOW[$id]+="$n "; fi
+    done
+    key=${C_VKEY[$id]}
+    if [[ -n "$key" ]]; then
+      REPO_PIN[$key]=$(comp_repo_pin "$key")
+      [[ -n "${VER[$id]:-}" ]] || VER[$id]=$(comp_current_pin "$id")
+    fi
+  done
+}
+
+probe_fonts()  { fc-list 2>/dev/null | grep -qi "FiraCode Nerd"; }
+probe_serial() { getent group dialout | grep -qw "$USER"; }
+
+comp_installed() {
+  [[ -n "${C_PROBE[$1]}" ]] || return 1
+  if [[ -z "${INST[$1]:-}" ]]; then eval "${C_PROBE[$1]}" &>/dev/null && INST[$1]=1 || INST[$1]=0; fi
+  [[ "${INST[$1]}" == 1 ]]
+}
+comp_locked()    { [[ "${C_FLAGS[$1]}" == *L* ]]; }
+comp_optional()  { [[ "${C_FLAGS[$1]}" == *O* ]]; }
+
+# Whether glibc is too old for tree-sitter's prebuilt binary.
+glibc_old() {
+  local g; g=$(getconf GNU_LIBC_VERSION 2>/dev/null | grep -oP '\d+\.\d+')
+  [[ -n "$g" ]] && version_lt "$g" 2.39
+}
+
+# Everything on by default: the whole setup, apart from the optional parts that
+# aren't installed here.
+comp_defaults() {
+  local id
+  for id in "${COMP_IDS[@]}"; do
+    if comp_locked "$id"; then SEL[$id]=1
+    elif comp_optional "$id"; then comp_installed "$id" && SEL[$id]=1 || SEL[$id]=0
+    else SEL[$id]=1; fi
+  done
+}
+
+# A machine that ran --setup before this menu existed has no saved choice. It
+# got the whole setup then, so that is what it keeps, with the optional parts as
+# they are installed. Where a choice is saved, it is used, and a part added
+# since then takes its default.
+comp_load_saved() {
+  local line id
+  [[ -f "$COMP_SELECTION_FILE" ]] || return 0
+  while IFS= read -r line; do
+    line=${line%%#*}; line=${line// /}
+    id=${line#[+-]}
+    [[ -n "$id" && -n "${C_LABEL[$id]+x}" ]] || continue
+    comp_locked "$id" && continue
+    [[ "$line" == +* ]] && SEL[$id]=1 || SEL[$id]=0
+  done < "$COMP_SELECTION_FILE"
+}
+
+comp_save() {
+  local id
+  mkdir -p "${COMP_SELECTION_FILE%/*}"
+  {
+    echo "# The parts install.sh --setup keeps up to date on this machine."
+    echo "# + is on, - is off. Written by the install menu, safe to edit."
+    for id in "${COMP_IDS[@]}"; do
+      comp_locked "$id" || { [[ "${SEL[$id]}" == 1 ]] && echo "+$id" || echo "-$id"; }
+    done
+  } > "$COMP_SELECTION_FILE"
+}
+
+# --with, --without and --only take ids or labels in lowercase. Unknown ones
+# stop the run, so a typo can't quietly leave something out.
+comp_apply_list() {
+  local val="$1" mode="$2" tok id found
+  for tok in ${val//,/ }; do
+    [[ "$tok" == none ]] && continue
+    found=""
+    for id in "${COMP_IDS[@]}"; do
+      [[ "$tok" == "$id" || "$tok" == "${C_LABEL[$id],,}" ]] && { found=$id; break; }
+    done
+    [[ -n "$found" ]] || { echo -e "\n  ${RED}Unknown part:${RESET} $tok ${SUBTEXT}(./install.sh --components lists them)${RESET}\n"; return 1; }
+    SEL[$found]=$mode
+  done
+}
+
+# Turns the choice into ON (what runs) and WHY (what pulled a part in).
+comp_close() {
+  local id n changed=true
+  ON=(); WHY=()
+  for id in "${COMP_IDS[@]}"; do
+    if comp_locked "$id" || [[ "${SEL[$id]}" == 1 ]]; then ON[$id]=1; fi
+  done
+  while $changed; do
+    changed=false
+    for id in "${COMP_IDS[@]}"; do
+      [[ -n "${ON[$id]:-}" ]] || continue
+      for n in ${NEEDS_NOW[$id]}; do
+        [[ -z "${ON[$n]:-}" ]] && { ON[$n]=1; changed=true; }
+      done
+    done
+  done
+  # The first part in the run that needs a part is the one named as its reason.
+  for id in "${COMP_IDS[@]}"; do
+    [[ -n "${ON[$id]:-}" ]] && ! comp_locked "$id" || continue
+    for n in "${COMP_IDS[@]}"; do
+      [[ -n "${ON[$n]:-}" && "${NEEDS_NOW[$n]}" == *" $id "* ]] && { WHY[$id]=${C_LABEL[$n]}; break; }
+    done
+  done
+  return 0
+}
+
+comp_on() { [[ -n "${ON[$1]:-}" ]]; }
+
+# Whether part $1 is part of this run. Checks use it, so one part left out
+# isn't reported as broken.
+comp_wanted() {
+  [[ ${#ON[@]} -gt 0 ]] || comp_choose false
+  comp_on "$1"
+}
+
+# ── Version picks ──
+# A part with a version key can be moved off its pin for this machine only. The
+# pick is stored the way the versions file stores it, in
+# ~/.config/dotfiles/versions (LLVM keeps its own file, as --llvm writes it).
+
+# The pin the repo's versions file sets, or latest.
+comp_repo_pin() {
+  local v
+  v=$(awk -F= -v k="$1" '{ sub(/#.*/, ""); gsub(/[[:space:]]/, "") } $1 == k { print $2; exit }' "$VERSIONS_FILE" 2>/dev/null)
+  printf '%s' "${v:-latest}"
+}
+
+# The version in force on this machine now.
+comp_current_pin() {
+  local key="${C_VKEY[$1]}" v
+  if [[ "$key" == llvm ]]; then v=$(llvm_pin); else v=$(tool_pin "$key"); fi
+  printf '%s' "${v:-latest}"
+}
+
+comp_pick() { printf '%s' "${VER[$1]}"; }
+
+# Whether $2 is a version the part with versions-file key $1 can install.
+# latest is left out for clang, where no pin means /opt/llvm's own clang.
+comp_version_ok() {
+  local key="$1" v="$2"
+  if [[ "$v" == latest ]]; then [[ "$key" != clang ]]; return; fi
+  case "$key" in
+    llvm)    [[ "$v" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] ;;
+    kicad)   [[ "$v" =~ ^[0-9]+(\.[0-9]+)?$ ]] ;;
+    clang)   [[ "$v" =~ ^[0-9]+$ ]] ;;
+    arm-gcc) [[ "$v" =~ ^[0-9]+\.[0-9]+\.rel[0-9]+$ ]] ;;
+    niri)    [[ "$v" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] ;;
+    *)       [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ;;
+  esac
+}
+
+# Writes (or drops) the local override for versions-file key $1.
+version_override_set() {
+  local key="$1" value="$2" tmp
+  mkdir -p "${VERSIONS_LOCAL%/*}"
+  tmp=$(mktemp -p "$SCRIPT_TMPDIR")
+  [[ -f "$VERSIONS_LOCAL" ]] && awk -F= -v k="$key" '{ t=$0; sub(/#.*/, "", t); gsub(/[[:space:]]/, "", t); split(t, a, "="); if (a[1] != k) print }' "$VERSIONS_LOCAL" > "$tmp"
+  [[ -n "$value" ]] && echo "$key=$value" >> "$tmp"
+  cat "$tmp" > "$VERSIONS_LOCAL"
+  rm -f "$tmp"
+}
+
+# Stores each pick that differs from what is in force. A pick equal to the
+# repo's pin drops the override, so the machine follows the repo again.
+comp_apply_versions() {
+  local id key pick repo
+  for id in "${COMP_IDS[@]}"; do
+    key=${C_VKEY[$id]}; [[ -n "$key" && -n "${VER[$id]:-}" ]] || continue
+    comp_on "$id" || continue
+    pick=${VER[$id]}; repo=$(comp_repo_pin "$key")
+    [[ "$pick" == "$(comp_current_pin "$id")" ]] && continue
+    if [[ "$key" == llvm ]]; then
+      if [[ "$pick" == "$repo" ]]; then rm -f "$LLVM_PIN_FILE"
+      elif [[ "$pick" == latest || "$pick" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        mkdir -p "${LLVM_PIN_FILE%/*}"; printf '%s\n' "$pick" > "$LLVM_PIN_FILE"
+      else
+        local want; run_spin_capture "resolving LLVM $pick..." want llvm_resolve_version "$pick"
+        if [[ "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          mkdir -p "${LLVM_PIN_FILE%/*}"; printf '%s\n' "$want" > "$LLVM_PIN_FILE"
+          pick=$want
+        else
+          log_error "LLVM" "could not resolve '$pick', the pin stays"; continue
+        fi
+      fi
+    elif [[ "$pick" == "$repo" ]]; then version_override_set "$key" ""
+    else version_override_set "$key" "$pick"; fi
+    if [[ "$pick" == "$repo" ]]; then log_ok "${C_LABEL[$id]} back on the pin, $pick"
+    else log_ok "${C_LABEL[$id]} version → $pick (this machine only)"; fi
+  done
+}
+
+# ── The menu ──
+MENU_ACTIVE=false
+menu_enter() {
+  MENU_ACTIVE=true
+  tput smcup 2>/dev/null; tput civis 2>/dev/null; stty -echo 2>/dev/null
+}
+menu_leave() {
+  [[ "$MENU_ACTIVE" == true ]] || return 0
+  MENU_ACTIVE=false
+  tput cnorm 2>/dev/null; tput rmcup 2>/dev/null; stty sane 2>/dev/null
+  return 0
+}
+
+# Sets MENU_KEY to up, down, left, right, space, enter, quit, all, none, ver,
+# edit or other.
+menu_key() {
+  local k rest
+  IFS= read -rsn1 k || { MENU_KEY=quit; return; }
+  case "$k" in
+    $'\e')
+      # The rest of an arrow key can lag on a slow link, a bare Esc does nothing.
+      IFS= read -rsn2 -t 0.3 rest
+      case "$rest" in
+        '[A') MENU_KEY=up ;; '[B') MENU_KEY=down ;; '[C') MENU_KEY=right ;; '[D') MENU_KEY=left ;;
+        *) MENU_KEY=other ;;
+      esac ;;
+    ' ') MENU_KEY=space ;;
+    '')  MENU_KEY=enter ;;
+    q|Q) MENU_KEY=quit ;;
+    a)   MENU_KEY=all ;;
+    n)   MENU_KEY=none ;;
+    v)   MENU_KEY=ver ;;
+    e)   MENU_KEY=edit ;;
+    j)   MENU_KEY=down ;; k) MENU_KEY=up ;; h) MENU_KEY=left ;; l) MENU_KEY=right ;;
+    *)   MENU_KEY=other ;;
+  esac
+}
+
+# The ids of step $1 in menu order.
+comp_step_ids() {
+  local id
+  for id in "${COMP_IDS[@]}"; do [[ "${C_STEP[$id]}" == "$1" ]] && echo "$id"; done
+}
+
+# Pads or cuts $1 to $2 columns.
+fit() {
+  local s="$1" w=$2
+  (( w < 1 )) && return 0
+  (( ${#s} > w )) && s="${s:0:w-1}…"
+  printf '%s%*s' "$s" $(( w - ${#s} )) ''
+}
+
+# One row of a step, on one line.
+menu_row() {
+  local id="$1" cur="$2" mark color status="" scolor chip="" lead=' '
+  local on=${ON[$id]:-} held=""
+  [[ -n "$on" ]] && ! comp_locked "$id" && held=${WHY[$id]:-}
+  if comp_locked "$id"; then mark='[■]'; color=$MAUVE; status=required; scolor=$MAUVE
+  elif [[ -n "$held" ]]; then mark='[■]'; color=$YELLOW; status="needed by $held"; scolor=$YELLOW
+  elif [[ -n "$on" ]]; then mark='[x]'; color=$GREEN; scolor=$SUBTEXT
+  else mark='[ ]'; color=$SUBTEXT; scolor=$SUBTEXT; fi
+  if [[ -z "$status" ]]; then comp_installed "$id" && status=installed || status=new; fi
+  if [[ -n "${C_VKEY[$id]}" ]]; then
+    local pick repo; pick=${VER[$id]}; repo=${REPO_PIN[${C_VKEY[$id]}]}
+    chip="‹ $pick"; [[ "$pick" == "$repo" && "$repo" != latest ]] && chip+=" pinned"; chip+=" ›"
+  fi
+  [[ "$id" == "$cur" ]] && lead='❯'
+  # The version column is there only on a step that has a version to pick.
+  local dw=$(( MENU_COLS - 58 - MENU_CHIPW ))
+  (( dw < 20 )) && dw=20
+  printf ' %b%s%b %b%s%b %b%s%b %b%s%b ' "$MAUVE" "$lead" "$RESET" "$color" "$mark" "$RESET" \
+    "$TEXT$BOLD" "$(fit "${C_LABEL[$id]}" 20)" "$RESET" "$SUBTEXT" "$(fit "${C_DETAIL[$id]}" "$dw")" "$RESET"
+  (( MENU_CHIPW > 0 )) && printf '%b%s%b ' "$YELLOW" "$(fit "$chip" $((MENU_CHIPW - 1)))" "$RESET"
+  printf '%b%s%b\n' "$scolor" "$(fit "$status" 22)" "$RESET"
+}
+
+menu_draw() {
+  local step="$1" idx="$2" cur="$3" total=${#COMP_STEPS[@]} i n=0 id ids=()
+  MENU_COLS=$(tput cols 2>/dev/null || echo 100); (( MENU_COLS < 90 )) && MENU_COLS=90
+  local lines; lines=$(tput lines 2>/dev/null || echo 30)
+  printf '\033[H\033[2J'
+  banner
+  printf '\n  '
+  for ((i = 0; i <= total; i++)); do
+    if (( i == idx )); then printf '%b━━━%b ' "$MAUVE" "$RESET"; elif (( i < idx )); then printf '%b━━━%b ' "$SUBTEXT" "$RESET"; else printf '%b───%b ' '\033[2m' "$RESET"; fi
+  done
+  if (( idx == total )); then
+    printf '\n\n  %bStep %d of %d%b  %b%bReview%b\n\n' "$SUBTEXT" $((idx + 1)) $((total + 1)) "$RESET" "$BLUE" "$BOLD" "$RESET"
+    return
+  fi
+  printf '\n\n  %bStep %d of %d%b  %b%b%s%b  %b%s%b\n\n' "$SUBTEXT" $((idx + 1)) $((total + 1)) "$RESET" "$BLUE" "$BOLD" "$step" "$RESET" "$SUBTEXT" "${MENU_BLURB[$idx]}" "$RESET"
+  mapfile -t ids < <(comp_step_ids "$step")
+  MENU_CHIPW=0
+  for id in "${ids[@]}"; do [[ -n "${C_VKEY[$id]}" ]] && MENU_CHIPW=24; done
+  # a step taller than the window scrolls so the cursor row stays in view
+  local room=$(( lines - 12 )) first=0
+  (( room < 5 )) && room=5
+  for i in "${!ids[@]}"; do [[ "${ids[$i]}" == "$cur" ]] && first=$(( i - room + 1 )); done
+  (( first < 0 )) && first=0
+  for ((i = first; i < ${#ids[@]} && n < room; i++, n++)); do menu_row "${ids[$i]}" "$cur"; done
+  (( first + room < ${#ids[@]} )) && printf '   %b… %d more below%b\n' "$SUBTEXT" $(( ${#ids[@]} - first - room )) "$RESET"
+}
+
+MENU_BLURB=(
+  "The dotfiles need these, so they are always installed."
+  "The shell and git configs call the required ones."
+  "For C, C++ and bare-metal Arm builds."
+  "uv comes in with any Python tool."
+  "Optional. Installed ones are ticked and stay up to date."
+  "For USB-serial adapters."
+  "Laptop tweaks."
+  "System hygiene."
+  "Themed to match. Changes system files."
+  "Optional. The niri session takes about 15 minutes to build."
+)
+
+menu_review() {
+  local id n=0 count=${#ON[@]} k=3 w lines cols
+  lines=$(tput lines 2>/dev/null || echo 30); cols=$(tput cols 2>/dev/null || echo 100)
+  # More columns when the list would run off a short window.
+  while (( (count + k - 1) / k > lines - 14 && k < 6 )); do k=$((k + 1)); done
+  w=$(( (cols - 4) / k ))
+  # Narrow cells keep the name and drop the note.
+  local lw=18 nw
+  (( w < 26 )) && lw=$(( w - 4 ))
+  nw=$(( w - lw - 5 )); (( nw < 6 )) && nw=0
+  printf '  %b%d parts will be installed or kept up to date.%b A + marks one pulled in by another.\n' "$TEXT" "$count" "$RESET"
+  printf '  %bUnticking a part never uninstalls it. Version picks off the pin stay on this machine only.%b\n\n' "$SUBTEXT" "$RESET"
+  for id in "${COMP_IDS[@]}"; do
+    comp_on "$id" || continue
+    local mark='✓' color=$GREEN note=""
+    comp_locked "$id" && { mark='■'; color=$MAUVE; }
+    [[ -n "${WHY[$id]:-}" ]] && { mark='+'; color=$YELLOW; note=" needed by ${WHY[$id]}"; }
+    [[ -n "${C_VKEY[$id]}" ]] && note=" ${VER[$id]}$note"
+    printf '  %b%s%b %s%b%s%b' "$color" "$mark" "$TEXT" "$(fit "${C_LABEL[$id]}" "$lw")" "$SUBTEXT" "$(fit "$note" "$nw")" "$RESET"
+    (( ++n % k == 0 )) && printf '\n'
+  done
+  (( n % k )) && printf '\n'
+}
+
+# --niri, --kicad and --ser2net install one part on their own. Where a choice
+# is saved they tick it in it, so the next --setup keeps that part current.
+comp_remember() {
+  [[ -f "$COMP_SELECTION_FILE" ]] || return 0
+  comp_load; comp_defaults; comp_load_saved
+  SEL[$1]=1
+  comp_save
+}
+
+# Runs the menu. Returns 1 when the person quits without installing.
+menu_run() {
+  local idx=0 total=${#COMP_STEPS[@]} step ids cur pos=0 key
+  menu_enter
+  comp_close
+  while :; do
+    comp_close
+    if (( idx < total )); then
+      step=${COMP_STEPS[$idx]}
+      mapfile -t ids < <(comp_step_ids "$step")
+      (( pos >= ${#ids[@]} )) && pos=$(( ${#ids[@]} - 1 ))
+      cur=${ids[$pos]}
+      menu_draw "$step" "$idx" "$cur"
+    else
+      menu_draw "" "$idx" ""
+      menu_review
+    fi
+    printf '\n  %b↑ ↓ move   Space ticks   v next version   e type a version   ← → step   q quit%b' "$SUBTEXT" "$RESET"
+    if (( idx == total )); then printf '\n  %bEnter installs, ← goes back%b' "$SUBTEXT" "$RESET"; fi
+    menu_key
+    case "$MENU_KEY" in
+      quit) menu_leave; return 1 ;;
+      up)   (( idx < total && pos > 0 )) && pos=$((pos - 1)) ;;
+      down) (( idx < total && pos < ${#ids[@]} - 1 )) && pos=$((pos + 1)) ;;
+      left) (( idx > 0 )) && { idx=$((idx - 1)); pos=0; } ;;
+      right|enter)
+        if (( idx == total )); then [[ "$MENU_KEY" == enter ]] && { menu_leave; return 0; }
+        else idx=$((idx + 1)); pos=0; fi ;;
+      space)
+        (( idx < total )) && ! comp_locked "$cur" && [[ -z "${WHY[$cur]:-}" ]] && SEL[$cur]=$(( 1 - ${SEL[$cur]:-0} )) ;;
+      all|none)
+        if (( idx < total )); then
+          local x v=1; [[ "$MENU_KEY" == none ]] && v=0
+          for x in "${ids[@]}"; do comp_locked "$x" || SEL[$x]=$v; done
+        fi ;;
+      ver)
+        if (( idx < total )) && [[ -n "${C_VKEY[$cur]}" ]]; then
+          local repo pick; repo=${REPO_PIN[${C_VKEY[$cur]}]}; pick=${VER[$cur]}
+          if [[ "$pick" == "$repo" && "$repo" != latest ]]; then
+            comp_version_ok "${C_VKEY[$cur]}" latest && VER[$cur]=latest
+          else
+            VER[$cur]=$repo
+          fi
+        fi ;;
+      edit)
+        if (( idx < total )) && [[ -n "${C_VKEY[$cur]}" ]]; then
+          local typed
+          tput cnorm 2>/dev/null; stty sane 2>/dev/null
+          printf '\n\n  %b%s version (latest, 19, 19.1.7 ...), Enter keeps it: %b' "$TEXT" "${C_LABEL[$cur]}" "$RESET"
+          IFS= read -r typed
+          stty -echo 2>/dev/null; tput civis 2>/dev/null
+          if [[ -z "$typed" ]]; then :
+          elif comp_version_ok "${C_VKEY[$cur]}" "$typed"; then VER[$cur]=$typed
+          else printf '  %b%s does not take that version.%b' "$YELLOW" "${C_LABEL[$cur]}" "$RESET"; sleep 1.5; fi
+        fi ;;
+    esac
+  done
+}
+
+# The command that would repeat this run without the menu.
+comp_resolved_command() {
+  local id on="" 
+  for id in "${COMP_IDS[@]}"; do
+    comp_locked "$id" && continue
+    [[ "${SEL[$id]}" == 1 ]] && on+="${on:+,}$id"
+  done
+  local pins="" key
+  for id in "${COMP_IDS[@]}"; do
+    key=${C_VKEY[$id]}
+    [[ -n "$key" ]] && comp_on "$id" && [[ "${VER[$id]}" != "${REPO_PIN[$key]}" ]] && pins+=" --pin $key=${VER[$id]}"
+  done
+  echo "./install.sh --setup --only ${on:-none}$pins"
+}
+
+comp_print_plan() {
+  local id last="" ver
+  echo -e "  ${SUBTEXT}Order the run follows. Nothing is installed in a dry run.${RESET}"
+  for id in "${COMP_IDS[@]}"; do
+    comp_on "$id" || continue
+    [[ -n "${C_RUN[$id]}" ]] || continue
+    [[ "${C_SECTION[$id]}" != "$last" ]] && { last=${C_SECTION[$id]}; section "$last"; }
+    ver=""; [[ -n "${C_VKEY[$id]}" ]] && ver=" $(comp_pick "$id")"
+    log_skip "${C_LABEL[$id]}$ver${WHY[$id]:+ (needed by ${WHY[$id]})}"
+  done
+}
+
+# --pin key=version sets this machine's version for the part with that
+# versions-file key.
+comp_apply_pins() {
+  local pin key v id found
+  for pin in "${OPT_PINS[@]}"; do
+    key=${pin%%=*}; v=${pin#*=}; found=""
+    for id in "${COMP_IDS[@]}"; do
+      [[ -n "${C_VKEY[$id]}" && "${C_VKEY[$id]}" == "$key" ]] || continue
+      comp_version_ok "$key" "$v" || { echo -e "\n  ${RED}Not a version $key takes:${RESET} $v\n"; return 1; }
+      VER[$id]=$v; found=$id
+    done
+    [[ -n "$found" ]] || { echo -e "\n  ${RED}No part has a version key named${RESET} $key ${SUBTEXT}(${RESET}cmake, ninja, arm-gcc, llvm, clang, ruff, kicad, niri${SUBTEXT})${RESET}\n"; return 1; }
+  done
+  return 0
+}
+
+# Picks the parts for --setup and the menu: this machine's saved choice, else
+# the defaults, then --with, --without and --only. $1 is true for the menu.
+comp_choose() {
+  local interactive="$1"
+  comp_load
+  comp_defaults
+  comp_load_saved
+  if [[ -n "$OPT_ONLY" ]]; then
+    local id; for id in "${COMP_IDS[@]}"; do SEL[$id]=0; done
+    comp_apply_list "$OPT_ONLY" 1 || return 1
+  fi
+  [[ -n "$OPT_WITH" ]]    && { comp_apply_list "$OPT_WITH" 1 || return 1; }
+  [[ -n "$OPT_WITHOUT" ]] && { comp_apply_list "$OPT_WITHOUT" 0 || return 1; }
+  comp_apply_pins || return 1
+  if [[ "$interactive" == true ]]; then menu_run || return 2; fi
+  comp_close
+  return 0
+}
+
+# ── KiCad ──
+# From KiCad's own PPA, one per series (kicad-10.0-releases and so on). The pin
+# in the versions file is a series. "latest" is the newest series the PPA has
+# for this release. Another series' list is removed first, so a move between
+# series is a change of PPA and then a normal upgrade.
+kicad_latest_series() {
+  local codename series best="" n
+  codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+  for n in 12 11 10 9 8; do
+    series="$n.0"
+    if curl -fsI "https://ppa.launchpadcontent.net/kicad/kicad-$series-releases/ubuntu/dists/$codename/Release" &>/dev/null; then best=$series; break; fi
+  done
+  printf '%s' "$best"
+}
+
+install_kicad() {
+  local pin series have list want_list
+  pin=$(tool_pin kicad)
+  if [[ -z "$pin" ]]; then
+    run_spin_capture "checking the newest KiCad series..." series kicad_latest_series
+    [[ -n "$series" ]] || { log_error "KiCad" "could not find a KiCad series — network down? re-run once it is back"; return; }
+  else
+    series=${pin%%.*}.0
+  fi
+  have=$(dpkg-query -W -f='${Version}' kicad 2>/dev/null | grep -oP '^\d+')
+  command_exists add-apt-repository || run_spin "installing add-apt-repository..." apt_get install -y software-properties-common
+  # add-apt-repository writes the PPA's dots as underscores in the file name.
+  want_list="kicad-ubuntu-kicad-${series//./_}-releases"
+  for list in /etc/apt/sources.list.d/kicad-ubuntu-kicad-*-releases-*; do
+    [[ -e "$list" && "$list" != *"$want_list"* ]] && sudo rm -f "$list" && log_ok "removed the ${list##*/} source (another KiCad series)"
+  done
+  if ! compgen -G "/etc/apt/sources.list.d/$want_list-*" >/dev/null; then
+    run_spin "adding the KiCad $series PPA..." sudo env DEBIAN_FRONTEND=noninteractive add-apt-repository -y "ppa:kicad/kicad-$series-releases" \
+      && log_ok "KiCad $series PPA" || { log_error "KiCad" "could not add ppa:kicad/kicad-$series-releases"; return; }
+  else
+    log_skip "KiCad $series PPA"
+  fi
+  run_spin "fetching package lists..." apt_get update -qq
+  if [[ -n "$have" && "$have" -gt "${series%%.*}" ]]; then
+    log_warn "KiCad $have is installed and the pin is $series — apt can't move it down, remove it first to switch"
+    return
+  fi
+  # The libraries and footprints come as separate packages. Each installed one
+  # moves to the new series with kicad, or the program would find old data.
+  local -a pkgs; mapfile -t pkgs < <(dpkg-query -W -f='${binary:Package} ${db:Status-Status}\n' 'kicad*' 2>/dev/null | awk '$2 == "installed" {print $1}')
+  run_spin "installing KiCad $series..." apt_get install -y kicad \
+    && run_spin "upgrading the KiCad libraries..." apt_get install -y --only-upgrade "${pkgs[@]}" \
+    && log_ok "KiCad $(dpkg-query -W -f='${Version}' kicad 2>/dev/null | grep -oP '^\d+\.\d+\.\d+')" \
+    || log_error "KiCad" "apt install failed"
+}
+
+cmd_kicad() {
+  banner
+  comp_remember kicad
+  section "KiCad"
+  sudo -v || { log_error "sudo" "authentication failed — cannot continue"; return 1; }
+  install_kicad
+}
+
+# ./install.sh --components, the ids --with, --without and --only take.
+cmd_components() {
+  local step id flags
+  comp_load
+  comp_defaults
+  comp_load_saved
+  echo
+  for step in "${COMP_STEPS[@]}"; do
+    echo -e "  ${BLUE}${BOLD}${step}${RESET}"
+    for id in $(comp_step_ids "$step"); do
+      flags=""
+      comp_locked "$id" && flags=" ${MAUVE}always${RESET}"
+      comp_optional "$id" && flags=" ${YELLOW}optional${RESET}"
+      printf '    %b%-14s%b %s%b\n' "$TEXT" "$id" "$SUBTEXT" "${C_LABEL[$id]}" "$flags"
+    done
+  done
+  echo
+}
+
+# --setup installs the parts in COMPONENTS that are chosen. In the menu (plain
+# ./install.sh) the person chooses. Otherwise this machine's saved choice
+# applies, or the defaults when there is none, then --with, --without and --only.
 cmd_setup() {
+  local interactive="${1:-false}" rc niri_new=false id last=""
   echo
   banner
 
-  # Asked first, so the long run after it needs nobody at the keyboard. Where
-  # niri is already installed there's nothing to ask: --setup keeps it at the
-  # versions file's pins. Without a terminal to ask on, it's left out.
-  local want_niri=false niri_new=false reply
-  if [[ -x "$NIRI_BIN" ]]; then
-    want_niri=true
-  elif [[ -t 0 ]]; then
-    printf "\r\033[K  ${TEXT}Also add the niri tiling session beside GNOME? Builds niri and Waybar from source. [y/N] ${RESET}"
-    reset_tty_for_read; read -r reply
-    [[ "$reply" =~ ^[Yy]$ ]] && want_niri=true niri_new=true
+  comp_choose "$interactive"; rc=$?
+  (( rc == 2 )) && { echo -e "\r\033[K  ${SUBTEXT}Nothing installed.${RESET}"; echo; return 0; }
+  (( rc == 0 )) || { FAIL_COUNT=$((FAIL_COUNT + 1)); return 1; }
+
+  echo
+  echo -e "\r\033[K  ${SUBTEXT}$(comp_resolved_command)${RESET}"
+  if [[ "$DRY_RUN" == true ]]; then
+    comp_print_plan
+    echo
+    return 0
   fi
+  comp_on niri && [[ ! -x "$NIRI_BIN" ]] && niri_new=true
+  if [[ "$interactive" == true || -n "$OPT_ONLY$OPT_WITH$OPT_WITHOUT" ]]; then comp_save; fi
 
   # Everything after this needs sudo, so without it there is nothing to continue
   # into: each later step would fail in turn and bury the one real cause.
@@ -4273,76 +4954,15 @@ cmd_setup() {
     echo
     exit 1
   }
+  comp_apply_versions
 
-  # One header per group, the tools beneath it — each installer names itself in
-  # its own status lines. Order is load-bearing: Rust before tree-sitter (which
-  # builds with cargo on old glibc), Oh My Zsh before the symlinks (it deletes
-  # the default ~/.zshrc), and everything after apt (curl, unzip).
-  section "Command-line tools"
-  local tool
-  for tool in bat delta difftastic fzf eza ripgrep fd zoxide direnv just dust duf yazi btop jq lazygit glab; do
-    install_release "$tool"
+  # One header per group, the parts beneath it, and only for groups that have
+  # a part in this run. The order is the catalogue's and it is load-bearing.
+  for id in "${COMP_IDS[@]}"; do
+    comp_on "$id" && [[ -n "${C_RUN[$id]}" ]] || continue
+    [[ "${C_SECTION[$id]}" != "$last" ]] && { last=${C_SECTION[$id]}; section "$last"; }
+    eval "${C_RUN[$id]}"
   done
-  install_gh
-  install_bw
-
-  section "Python"
-  install_uv
-
-  section "Build toolchain"
-  install_cmake
-  install_release ninja
-  install_uv_tool meson "Meson"
-  install_arm_gcc
-  install_llvm_clang_tools
-  install_clang_compiler
-  ensure_clang_libstdcxx
-  install_rust
-
-  section "Editor tooling"
-  install_tree_sitter_cli
-  install_uv_tool ruff "Ruff"
-  install_uv_tool basedpyright "basedpyright"
-  install_uv_tool shellcheck-py "shellcheck"
-  install_release StyLua
-  install_lua_language_server
-  remove_mason
-
-  section "Shell and fonts"
-  install_omz
-  install_omz_plugins
-  install_fonts
-
-  section "Applications"
-  install_kitty
-  install_neovim
-  install_vscode
-  install_claude
-
-  section "Serial ports"
-  install_serial_access
-  install_ser2net
-
-  section "Power and memory"
-  install_amd_epp
-  install_zram
-
-  section "Logs and firewall"
-  install_journal_cap
-  install_firewall
-
-  section "Boot menu, splash and login screen"
-  install_grub_theme
-  install_boot_splash
-  install_login_background
-
-  # Opt-in: the question above, or --niri on its own later.
-  section "niri desktop"
-  if [[ $want_niri == true ]]; then
-    install_niri_desktop
-  else
-    log_skip "left out (./install.sh --niri adds it later)"
-  fi
 
   # Nothing past this point needs sudo — stop refreshing the credential so the
   # background loop can't contend with the interactive [y/N] prompts below for
@@ -4364,7 +4984,7 @@ cmd_setup() {
 
   configure_theme
   configure_identity
-  set_default_terminal
+  comp_on kitty && set_default_terminal
   set_default_shell
 
   # Last, so it validates the finished system rather than a half-built one.
@@ -4618,26 +5238,39 @@ cmd_llvm() {
 }
 
 usage() {
+  comp_load
   echo
   banner
   echo
   echo -e "  ${TEXT}${BOLD}Usage:${RESET}"
-  echo -e "    ${GREEN}./install.sh${RESET}               ${SUBTEXT}Create dotfile symlinks${RESET}"
-  echo -e "    ${GREEN}./install.sh -s, --setup${RESET}   ${SUBTEXT}Full system bootstrap (asks whether to add niri)${RESET}"
+  echo -e "    ${GREEN}./install.sh${RESET}               ${SUBTEXT}Open the install menu in a terminal, or create dotfile symlinks without one${RESET}"
+  echo -e "    ${GREEN}./install.sh -s, --setup${RESET}   ${SUBTEXT}The same install without the menu, on this machine's saved choice or the defaults${RESET}"
+  echo -e "    ${GREEN}./install.sh --with a,b${RESET}    ${SUBTEXT}Add parts to the choice (see --components), also --without a,b and --only a,b${RESET}"
+  echo -e "    ${GREEN}./install.sh --dry-run${RESET}     ${SUBTEXT}Show what would run, in order, and install nothing${RESET}"
+  echo -e "    ${GREEN}./install.sh --components${RESET}  ${SUBTEXT}List every part and the id that --with, --without and --only take${RESET}"
+  echo -e "    ${GREEN}./install.sh --link${RESET}        ${SUBTEXT}Create dotfile symlinks${RESET}"
   echo -e "    ${GREEN}./install.sh -c, --clean${RESET}   ${SUBTEXT}Remove all dotfile symlinks${RESET}"
   echo -e "    ${GREEN}./install.sh -v, --verify${RESET}  ${SUBTEXT}Check the installed toolchain works${RESET}"
   echo -e "    ${GREEN}./install.sh --theme${RESET}       ${SUBTEXT}Pick or re-apply the color theme, nothing else${RESET}"
   echo -e "    ${GREEN}./install.sh --identity${RESET}    ${SUBTEXT}Set your git name and email, pick the personal or work profile, nothing else${RESET}"
   echo -e "    ${GREEN}./install.sh --llvm${RESET}        ${SUBTEXT}Show the LLVM pin, the active version and what's on disk${RESET}"
+  echo -e "    ${GREEN}./install.sh --kicad${RESET}       ${SUBTEXT}Install or update KiCad at the series in the versions file, nothing else${RESET}"
   echo -e "    ${GREEN}./install.sh --ser2net${RESET}     ${SUBTEXT}Build the newest ser2net and gensio from source, for ports share, nothing else${RESET}"
   echo -e "    ${GREEN}./install.sh --niri${RESET}        ${SUBTEXT}Add the niri tiling session to the login screen (builds niri, xwayland-satellite, Waybar)${RESET}"
   echo -e "    ${GREEN}./install.sh --login-bg${RESET}    ${SUBTEXT}Put the current wallpaper behind the login screen (after changing it), nothing else${RESET}"
   echo -e "    ${GREEN}./install.sh -h, --help${RESET}    ${SUBTEXT}Show this help message${RESET}"
   echo
+  echo -e "  ${TEXT}${BOLD}The menu:${RESET}"
+  echo -e "    ${SUBTEXT}One step for each group of parts, then a review. ↑ ↓ move, Space ticks, ← → change step, q quits.${RESET}"
+  echo -e "    ${SUBTEXT}Parts the dotfiles can't work without are always on. Ticking a part ticks what it needs, and that${RESET}"
+  echo -e "    ${SUBTEXT}stays ticked while it is needed. Applications and the desktop are optional, and ones already${RESET}"
+  echo -e "    ${SUBTEXT}installed start ticked so they stay up to date. Unticking a part never uninstalls it.${RESET}"
+  echo -e "    ${SUBTEXT}The choice is saved in ~/.config/dotfiles/components, and --setup uses it from then on.${RESET}"
+  echo
   echo -e "  ${TEXT}${BOLD}Tool versions:${RESET}"
-  echo -e "    ${SUBTEXT}LLVM, the clang compiler, the Arm toolchain, CMake, Ninja, Ruff and the niri desktop are installed at the versions${RESET}"
-  echo -e "    ${SUBTEXT}in the repo's versions file, and Powerlevel10k and the zsh plugins at the commits it pins.${RESET}"
-  echo -e "    ${SUBTEXT}Override one per machine in ~/.config/dotfiles/versions.${RESET}"
+  echo -e "    ${SUBTEXT}LLVM, the clang compiler, the Arm toolchain, CMake, Ninja, Ruff, KiCad and the niri desktop are installed at the${RESET}"
+  echo -e "    ${SUBTEXT}versions in the repo's versions file, and Powerlevel10k and the zsh plugins at the commits it pins.${RESET}"
+  echo -e "    ${SUBTEXT}Override one per machine in ~/.config/dotfiles/versions, or in the menu with v (pin or latest) and e (type one).${RESET}"
   echo
   echo -e "  ${TEXT}${BOLD}Choosing an LLVM version:${RESET}"
   echo -e "    ${GREEN}./install.sh --llvm 19.1.7${RESET} ${SUBTEXT}Pin this machine to an exact version (also accepts 19 or 19.1 for newest in that series)${RESET}"
@@ -4648,102 +5281,89 @@ usage() {
   echo -e "    ${SUBTEXT}can't quietly move you off it. The previous version is kept under /opt, so switching${RESET}"
   echo -e "    ${SUBTEXT}back is a symlink repoint, not a download.${RESET}"
   echo
-  echo -e "  ${TEXT}${BOLD}--setup installs:${RESET}"
-  echo -e "    ${TEXT}${BOLD}System${RESET}"
-  echo -e "      ${SUBTEXT}System update        ${TEXT}git-core PPA, then apt update & upgrade${RESET}"
-  echo -e "      ${SUBTEXT}System packages      ${TEXT}build-essential, curl, fonts-symbola, g++, gcc, git, git-lfs, libxkbcommon-x11-0, nvme-cli, python3-dev, smartmontools, tree, unzip, valgrind, wget, zsh${RESET}"
-  echo -e "    ${TEXT}${BOLD}Command-line tools${RESET}"
-  echo -e "      ${SUBTEXT}bat                  ${TEXT}syntax-highlighted file viewer${RESET}"
-  echo -e "      ${SUBTEXT}delta                ${TEXT}git diff viewer${RESET}"
-  echo -e "      ${SUBTEXT}difftastic           ${TEXT}syntax-aware diffs: git dft, and a second diff view in lazygit (latest, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}fzf                  ${TEXT}fuzzy finder (latest, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}eza                  ${TEXT}modern ls replacement (latest, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}ripgrep              ${TEXT}fast recursive search (latest, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}fd                   ${TEXT}fast find (latest, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}zoxide               ${TEXT}smarter cd (latest, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}direnv               ${TEXT}loads a directory's .envrc on cd (latest, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}just                 ${TEXT}runs a project's recipes from its justfile (latest, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}dust                 ${TEXT}du with a visual tree (latest, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}duf                  ${TEXT}df with a readable table (latest, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}yazi                 ${TEXT}terminal file manager with image previews (latest, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}btop                 ${TEXT}process/resource monitor (latest, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}jq                   ${TEXT}JSON processor, required by Claude Code status line (latest, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}lazygit              ${TEXT}terminal UI for git${RESET}"
-  echo -e "      ${SUBTEXT}glab                 ${TEXT}GitLab CLI: merge requests, pipelines, issues (latest, GitLab .deb)${RESET}"
-  echo -e "      ${SUBTEXT}gh                   ${TEXT}GitHub CLI: pull requests, actions, issues (latest, GitHub .deb)${RESET}"
-  echo -e "      ${SUBTEXT}Bitwarden CLI        ${TEXT}bw, backs the git credential helper for HTTPS remotes (latest, GitHub release)${RESET}"
-  echo -e "    ${TEXT}${BOLD}Build toolchain${RESET}"
-  echo -e "      ${SUBTEXT}CMake                ${TEXT}build system generator (pinned in versions, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}ninja                ${TEXT}build system, used with cmake (pinned in versions, GitHub release)${RESET}"
-  echo -e "      ${SUBTEXT}ARM GNU Toolchain    ${TEXT}bare-metal arm-none-eabi-gcc/gdb/etc. (pinned in versions, GitLab release)${RESET}"
-  echo -e "      ${SUBTEXT}LLVM/Clang tools     ${TEXT}clangd, clang-format, clang-tidy, clang, lld (pinned in versions or by --llvm, GitHub release, 7-12GB per version)${RESET}"
-  echo -e "      ${SUBTEXT}Rust                 ${TEXT}rustc, cargo, rustfmt, clippy, rust-analyzer (official rustup installer, stable)${RESET}"
-  echo -e "    ${TEXT}${BOLD}Python${RESET}"
-  echo -e "      ${SUBTEXT}uv                   ${TEXT}Python versions, projects and venvs (standalone installer; replaces pyenv + Poetry)${RESET}"
-  echo -e "    ${TEXT}${BOLD}Editor tooling${RESET}"
-  echo -e "      ${SUBTEXT}tree-sitter CLI      ${TEXT}compiles nvim-treesitter parsers (latest, GitHub release; built with cargo on glibc < 2.39)${RESET}"
-  echo -e "      ${SUBTEXT}Ruff                 ${TEXT}Python linter/formatter (uv tool, on PATH for Neovim and the CLI)${RESET}"
-  echo -e "      ${SUBTEXT}basedpyright         ${TEXT}Python type checker (uv tool, on PATH for Neovim and the CLI)${RESET}"
-  echo -e "      ${SUBTEXT}StyLua               ${TEXT}Lua formatter (GitHub release, on PATH for Neovim and the CLI)${RESET}"
-  echo -e "      ${SUBTEXT}shellcheck           ${TEXT}shell script linter; --verify runs it on install.sh and .local/bin (uv tool)${RESET}"
-  echo -e "      ${SUBTEXT}lua-language-server  ${TEXT}Lua language server for Neovim (GitHub release, in ~/.local)${RESET}"
-  echo -e "    ${TEXT}${BOLD}Shell and fonts${RESET}"
-  echo -e "      ${SUBTEXT}Oh My Zsh            ${TEXT}zsh framework${RESET}"
-  echo -e "      ${SUBTEXT}Zsh plugins          ${TEXT}Powerlevel10k, zsh-syntax-highlighting, zsh-autosuggestions, zsh-bat, fzf-tab, fzf-git (pinned commits)${RESET}"
-  echo -e "      ${SUBTEXT}Fonts                ${TEXT}FiraCode Nerd Font, Maple Mono NL (italics)${RESET}"
-  echo -e "    ${TEXT}${BOLD}Applications${RESET}"
-  echo -e "      ${SUBTEXT}Kitty                ${TEXT}GPU-accelerated terminal${RESET}"
-  echo -e "      ${SUBTEXT}Neovim               ${TEXT}pinned to v${NVIM_VERSION} (release tarball; nvim-treesitter main needs 0.12+)${RESET}"
-  echo -e "      ${SUBTEXT}Visual Studio Code   ${TEXT}Microsoft apt repo${RESET}"
-  echo -e "      ${SUBTEXT}Claude Code          ${TEXT}Anthropic CLI (native installer, auto-updates)${RESET}"
-  echo -e "    ${TEXT}${BOLD}Serial ports${RESET}"
-  echo -e "      ${SUBTEXT}dialout group        ${TEXT}open USB-serial adapters without sudo or chmod${RESET}"
-  echo -e "      ${SUBTEXT}FTDI latency rule    ${TEXT}udev sets every FTDI port's latency timer to 1 ms on plug-in${RESET}"
-  echo -e "      ${SUBTEXT}ports                ${TEXT}list USB serial ports, -w to watch plug/unplug, share/unshare one on the network${RESET}"
-  echo -e "      ${SUBTEXT}ser2net              ${TEXT}newest ser2net + gensio built from source into /usr/local, for ports share${RESET}"
-  echo -e "    ${TEXT}${BOLD}Power and memory${RESET}"
-  echo -e "      ${SUBTEXT}CPU power rule       ${TEXT}AMD laptops with an old power-profiles-daemon: CPU EPP follows the power profile; in Balanced, the charger${RESET}"
-  echo -e "      ${SUBTEXT}zram swap            ${TEXT}compressed swap in RAM, half its size, zstd (zram-tools), swappiness 150${RESET}"
-  echo -e "    ${TEXT}${BOLD}Logs and firewall${RESET}"
-  echo -e "      ${SUBTEXT}journal cap          ${TEXT}system logs kept to 500M (journald's default allows up to 4G)${RESET}"
-  echo -e "      ${SUBTEXT}ufw                  ${TEXT}firewall on when off: incoming blocked, SSH allowed if a server is installed; ports share opens its ports${RESET}"
-  echo -e "    ${TEXT}${BOLD}Boot menu, splash and login screen${RESET}"
-  echo -e "      ${SUBTEXT}GRUB theme           ${TEXT}the boot menu in the theme's colours and wallpaper glows, at each screen's own resolution; --theme switches it${RESET}"
-  echo -e "      ${SUBTEXT}Boot splash          ${TEXT}Plymouth carries on from the menu: its background and bar, \"Starting Ubuntu\"; --theme switches it${RESET}"
-  echo -e "      ${SUBTEXT}Login background     ${TEXT}Ubuntu's login screen with the desktop wallpaper behind it; --theme and --login-bg update it${RESET}"
+  echo -e "  ${TEXT}${BOLD}The parts:${RESET}"
+  local step id flag
+  for step in "${COMP_STEPS[@]}"; do
+    echo -e "    ${TEXT}${BOLD}${step}${RESET}"
+    for id in $(comp_step_ids "$step"); do
+      flag=""; comp_optional "$id" && flag=" (optional)"
+      printf '      %b%-20s %b%s%s%b\n' "$SUBTEXT" "${C_LABEL[$id]}" "$TEXT" "${C_DETAIL[$id]}" "$flag" "$RESET"
+    done
+  done
   echo -e "    ${TEXT}${BOLD}Configuration${RESET}"
   echo -e "      ${SUBTEXT}Dotfile symlinks${RESET}"
-  echo -e "      ${SUBTEXT}Theme                ${TEXT}pick Catppuccin (frappe/macchiato/mocha), Gruvbox Dark, or Dracula — kitty + bat + nvim + fzf + eza + tab bar + btop + zsh-syntax-highlighting + lazygit + delta + Powerlevel10k + yazi, and the niri session's bar, launcher, notifications and lock screen${RESET}"
-  echo -e "      ${SUBTEXT}Default terminal     ${TEXT}Kitty via gsettings${RESET}"
+  echo -e "      ${SUBTEXT}Theme                ${TEXT}pick Catppuccin (frappe/macchiato/mocha), Gruvbox Dark, or Dracula for kitty, bat, nvim, fzf, eza, btop, lazygit, delta, Powerlevel10k, yazi and the niri session${RESET}"
+  echo -e "      ${SUBTEXT}Default terminal     ${TEXT}Kitty via gsettings, when Kitty is part of the run${RESET}"
   echo -e "      ${SUBTEXT}Default shell        ${TEXT}Zsh via chsh${RESET}"
-  echo -e "      ${SUBTEXT}Verification         ${TEXT}compiles/runs C + C++, cross-compiles for bare-metal Arm, drives clangd, builds with cmake+ninja${RESET}"
+  echo -e "      ${SUBTEXT}Verification         ${TEXT}runs the checks for the parts in the run${RESET}"
   echo
   echo -e "  ${TEXT}${BOLD}Notes:${RESET}"
-  echo -e "    ${SUBTEXT}Safe to run from bash — installs Zsh and sets it as default shell.${RESET}"
+  echo -e "    ${SUBTEXT}Safe to run from bash. It installs Zsh and sets it as default shell.${RESET}"
   echo -e "    ${SUBTEXT}Each step is skipped if already up to date.${RESET}"
-  echo -e "    ${SUBTEXT}-c only removes symlinks pointing to this repo — it never touches /opt or apt.${RESET}"
+  echo -e "    ${SUBTEXT}-c only removes symlinks pointing to this repo. It never touches /opt or apt.${RESET}"
   echo -e "    ${SUBTEXT}--llvm with no argument is read-only and never asks for sudo.${RESET}"
-  echo -e "    ${SUBTEXT}Exits non-zero if any step failed — see the ✗ lines and end-of-run summary.${RESET}"
+  echo -e "    ${SUBTEXT}Exits non-zero if any step failed. See the ✗ lines and end-of-run summary.${RESET}"
   echo
 }
 
 # ── Entry point ────────────────────────────────────────────────────────────────
 
-case "${1}" in
-  -s | --setup)  cmd_setup ;;
-  --link | "")   cmd_link ;;
-  -c | --clean)  cmd_clean ;;
-  -v | --verify) cmd_verify ;;
-  --theme)       cmd_theme ;;
-  --identity)    cmd_identity ;;
-  --llvm)        cmd_llvm "${2:-}" ;;
-  --ser2net)     cmd_ser2net ;;
-  --niri)        cmd_niri ;;
-  --login-bg)    cmd_login_bg ;;
-  -h | --help)   usage ;;
-  *)
-    echo -e "\n  ${RED}Unknown option:${RESET} $1"
-    usage; exit 1 ;;
+# Sourced by a test, not run, so stop before parsing arguments.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
+
+MODE=""; LLVM_ARG=""; OPT_WITH=""; OPT_WITHOUT=""; OPT_ONLY=""; DRY_RUN=false; OPT_PINS=()
+while (( $# )); do
+  case "$1" in
+    -s | --setup)  MODE="setup" ;;
+    --link)        MODE="link" ;;
+    -c | --clean)  MODE="clean" ;;
+    -v | --verify) MODE="verify" ;;
+    --theme)       MODE="theme" ;;
+    --identity)    MODE="identity" ;;
+    --llvm)        MODE="llvm"; LLVM_ARG="${2:-}"; (( $# > 1 )) && shift ;;
+    --ser2net)     MODE="ser2net" ;;
+    --kicad)       MODE="kicad" ;;
+    --niri)        MODE="niri" ;;
+    --login-bg)    MODE="login-bg" ;;
+    --components)  MODE="components" ;;
+    --dry-run)     DRY_RUN=true ;;
+    --with)        OPT_WITH+="${OPT_WITH:+,}${2:-}"; (( $# > 1 )) && shift ;;
+    --with=*)      OPT_WITH+="${OPT_WITH:+,}${1#*=}" ;;
+    --without)     OPT_WITHOUT+="${OPT_WITHOUT:+,}${2:-}"; (( $# > 1 )) && shift ;;
+    --without=*)   OPT_WITHOUT+="${OPT_WITHOUT:+,}${1#*=}" ;;
+    --only)        OPT_ONLY="${2:-none}"; (( $# > 1 )) && shift ;;
+    --only=*)      OPT_ONLY="${1#*=}" ;;
+    --pin)         OPT_PINS+=("${2:-}"); (( $# > 1 )) && shift ;;
+    --pin=*)       OPT_PINS+=("${1#*=}") ;;
+    -h | --help)   MODE="help" ;;
+    *)
+      echo -e "\n  ${RED}Unknown option:${RESET} $1"
+      usage; exit 1 ;;
+  esac
+  shift
+done
+
+# With no option the menu opens when there is a terminal to draw it on, and the
+# symlinks are made as before when there is not (a script, a pipe).
+if [[ -z "$MODE" ]]; then
+  if [[ -t 0 && -t 1 ]]; then MODE="menu"; else MODE="link"; fi
+fi
+
+case "$MODE" in
+  menu)       cmd_setup true ;;
+  setup)      cmd_setup false ;;
+  link)       cmd_link ;;
+  clean)      cmd_clean ;;
+  verify)     cmd_verify ;;
+  theme)      cmd_theme ;;
+  identity)   cmd_identity ;;
+  llvm)       cmd_llvm "$LLVM_ARG" ;;
+  ser2net)    cmd_ser2net ;;
+  kicad)      cmd_kicad ;;
+  niri)       cmd_niri ;;
+  login-bg)   cmd_login_bg ;;
+  components) cmd_components ;;
+  help)       usage ;;
 esac
 
 # Non-zero exit whenever any step logged an error, so scripted/cron use of

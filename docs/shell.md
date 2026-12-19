@@ -45,7 +45,7 @@ Flags are only read for those commands, never for an arbitrary script, which
 might ignore `--help` and simply run. `pyproject.toml` is read by zsh itself,
 not Python's `tomllib`, which needs 3.11.
 
-**just** — `just <Tab>` lists the recipes of the nearest `justfile`, and just's own flags after `-`.
+**just** — where it is installed (`install.sh` doesn't install it), `just <Tab>` lists the recipes of the nearest `justfile`, and just's own flags after `-`.
 
 **FZF** — `Ctrl+T` and `Alt+C` use [`fd`](https://github.com/sharkdp/fd) as the
 backend (fast, `.gitignore`-aware, includes hidden files, skips `.git`), and both
