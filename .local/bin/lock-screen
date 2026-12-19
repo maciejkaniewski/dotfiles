@@ -10,14 +10,15 @@
 # The current wallpaper behind the ring: nothing to capture or blur. A blurred
 # community wallpaper is a JPEG and loads at once; the themes' glow ones are
 # SVGs, which swaylock would take about a second to draw, so for those it gets
-# a PNG rendered at the largest screen's size and kept in ~/.cache/lock-screen.
+# a PNG rendered once and kept in ~/.cache/lock-screen.
 # Either way it appears at once, in about a tenth of a second.
 # Until the PNG exists, the SVG is used and the PNG rendered for next time.
 #
 # With swaylock-effects (which --niri builds into /usr/local/bin, patched for
 # a second clock), the ring always shows the time and date, and under them
 # the first zone of ~/.config/waybar/timezones, the same machine-local file as
-# Waybar's extra clocks. Plain swaylock, should that be the one on PATH, still
+# Waybar's extra clocks. Only the main screen (the one with Waybar's full bar)
+# gets the ring, and the other screens show the wallpaper alone. Plain swaylock, should that be the one on PATH, still
 # locks. Colours come from ~/.config/swaylock/config, which the theme picker
 # links. -f returns once the screen is locked, so swayidle's before-sleep
 # waits for it before suspending.
@@ -25,33 +26,28 @@
 wallpaper="$HOME/.config/niri/wallpaper"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/lock-screen"
 
-# The PNG for the current wallpaper at the largest connected screen's size.
+# The PNG for the current wallpaper.
 png_path() {
-    local size
-    size=$(niri msg -j outputs 2>/dev/null | jq -r '
-        [.[] | select(.current_mode != null) | .modes[.current_mode]]
-        | max_by(.width * .height) // {width: 3840, height: 2160}
-        | "\(.width)x\(.height)"')
-    echo "$cache/$(basename "$(readlink -f "$wallpaper")" .svg)-${size:-3840x2160}.png"
+    echo "$cache/$(basename "$(readlink -f "$wallpaper")" .svg).png"
 }
 
 # Renders the PNG with GdkPixbuf, the library swaylock and swaybg load SVGs
 # with, so it looks the same; written aside and moved, so a lock never reads
-# half a file. Old renders are dropped.
+# half a file. Old renders are dropped. It is rendered at the SVG's own size
+# and swaylock scales it: librsvg draws a blur wrongly (bands of garbage at
+# the sides) when the SVG is scaled to another aspect ratio as it renders.
 prepare() {
-    local png size w h
+    local png
     [[ $(readlink -f "$wallpaper") == *.svg ]] || return 0
     png=$(png_path)
     [[ -s $png ]] && return 0
-    size=${png##*-}; size=${size%.png}; w=${size%x*}; h=${size#*x}
     mkdir -p "$cache"
     find "$cache" -name '*.png' -delete
-    python3 - "$(readlink -f "$wallpaper")" "$w" "$h" "$png.tmp" <<'EOF' && mv "$png.tmp" "$png"
+    python3 - "$(readlink -f "$wallpaper")" "$png.tmp" <<'EOF' && mv "$png.tmp" "$png"
 import sys, gi
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf
-src, w, h, out = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
-GdkPixbuf.Pixbuf.new_from_file_at_scale(src, w, h, False).savev(out, "png", [], [])
+GdkPixbuf.Pixbuf.new_from_file(sys.argv[1]).savev(sys.argv[2], "png", [], [])
 EOF
 }
 
@@ -73,6 +69,8 @@ if swaylock --help 2>&1 | grep -q -- '--clock'; then
     zones="$HOME/.config/waybar/timezones"
     [[ -r $zones ]] && SWAYLOCK_EXTRA_TZ=$(sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$zones" | head -1)
     export SWAYLOCK_EXTRA_TZ
+    SWAYLOCK_MAIN_OUTPUT=$(waybar-launch --main 2>/dev/null)
+    export SWAYLOCK_MAIN_OUTPUT
     exec swaylock -f -i "$image" --clock --indicator --indicator-radius 130 \
         --timestr '%H:%M' --datestr '%a %d %b' "$@"
 fi

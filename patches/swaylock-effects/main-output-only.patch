@@ -1,0 +1,39 @@
+diff --git i/render.c w/render.c
+index 368a4bc..11bdad4 100644
+--- i/render.c
++++ w/render.c
+@@ -6,6 +6,7 @@
+ #include "cairo.h"
+ #include "background-image.h"
+ #include "swaylock.h"
++#include <string.h>
+ 
+ // glib might or might not have already defined MIN,
+ // depending on whether we have pixbuf or not...
+@@ -195,8 +196,24 @@ void render_frame(struct swaylock_surface *surface) {
+ 		state->args.show_indicator && (state->auth_state != AUTH_STATE_IDLE ||
+ 			state->args.indicator_idle_visible);
+ 
+-	if (state->args.indicator ||
+-			(upstream_show_indicator && state->auth_state != AUTH_STATE_GRACE)) {
++	// With $SWAYLOCK_MAIN_OUTPUT set (a connector name such as DP-1), only that
++	// screen gets the ring, so the clock isn't repeated on every screen. When
++	// no screen has that name, every screen keeps it.
++	const char *main_output = getenv("SWAYLOCK_MAIN_OUTPUT");
++	bool main_connected = false;
++	if (main_output && *main_output) {
++		struct swaylock_surface *s;
++		wl_list_for_each(s, &state->surfaces, link) {
++			if (s->output_name && strcmp(s->output_name, main_output) == 0) {
++				main_connected = true;
++			}
++		}
++	}
++	bool hide_here = main_connected && (!surface->output_name ||
++		strcmp(surface->output_name, main_output) != 0);
++
++	if (!hide_here && (state->args.indicator ||
++			(upstream_show_indicator && state->auth_state != AUTH_STATE_GRACE))) {
+ 		// Draw indicator image
+ 		cairo_surface_t *image = state->indicator_image;
+ 		if (image) {

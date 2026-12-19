@@ -7,6 +7,8 @@
 #   waybar-launch --set-main   make the focused screen the main one
 #                              (Super+Shift+B)
 #   waybar-launch --toggle     hide or show the bars (Super+B)
+#   waybar-launch --main       print the main screen's name (lock-screen
+#                              shows its clock there)
 #
 # The main screen is remembered in ~/.config/waybar/main-output, machine-local,
 # by make, model and serial, so it doesn't matter which dock port it's in.
@@ -32,6 +34,11 @@ pick_main() {
                 ($o[] | select(.name | startswith("eDP")) | .name),
                 ($o | sort_by(.name) | .[].name))'
 }
+
+if [[ $1 == --main ]]; then
+    pick_main
+    exit
+fi
 
 if [[ $1 == --set-main || $1 == --toggle ]]; then
     if [[ $1 == --set-main ]]; then

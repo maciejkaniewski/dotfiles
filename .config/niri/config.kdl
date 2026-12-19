@@ -265,11 +265,13 @@ window-rule {
     default-column-width { proportion 0.66667; }
 }
 
-// btop (Waybar's CPU and memory readouts) needs 80 columns, more than half of a
-// scaled laptop screen holds.
+// btop (Waybar's CPU and memory readouts) floats like the other tools Waybar
+// opens. It needs 80 columns, more than half of a scaled laptop screen holds.
 window-rule {
     match app-id="^kitty$" title="^btop$"
+    open-floating true
     default-column-width { proportion 0.66667; }
+    default-window-height { proportion 0.75; }
 }
 
 // Chat and mail open on workspace 1 (see the workspace below).
