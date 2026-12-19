@@ -466,10 +466,10 @@ apt_get() {
 case "$(dpkg --print-architecture 2>/dev/null || uname -m)" in
   arm64 | aarch64)
     ARCH_DEB=arm64;  ARCH_FZF=arm64;  ARCH_LG=arm64;  ARCH_GENERIC=aarch64;  ARCH_NVIM=arm64;  ARCH_TS=arm64
-    ARCH_EZA=aarch64-unknown-linux-gnu;  ARCH_NINJA="-aarch64";  ARCH_LLVM=ARM64;  ARCH_LUALS=arm64;  ARCH_DIFFT=aarch64-unknown-linux-gnu ;;
+    ARCH_FF=aarch64;  ARCH_EZA=aarch64-unknown-linux-gnu;  ARCH_NINJA="-aarch64";  ARCH_LLVM=ARM64;  ARCH_LUALS=arm64;  ARCH_DIFFT=aarch64-unknown-linux-gnu ;;
   *)  # amd64/x86_64 (and anything unrecognized) falls back to the common desktop arch
     ARCH_DEB=amd64;  ARCH_FZF=amd64;  ARCH_LG=x86_64;  ARCH_GENERIC=x86_64;   ARCH_NVIM=x86_64;  ARCH_TS=x64
-    ARCH_EZA=x86_64-unknown-linux-gnu;   ARCH_NINJA="";  ARCH_LLVM=X64;  ARCH_LUALS=x64;  ARCH_DIFFT=x86_64-unknown-linux-musl ;;
+    ARCH_FF=amd64;    ARCH_EZA=x86_64-unknown-linux-gnu;   ARCH_NINJA="";  ARCH_LLVM=X64;  ARCH_LUALS=x64;  ARCH_DIFFT=x86_64-unknown-linux-musl ;;
 esac
 
 # ── Symlink table ──────────────────────────────────────────────────────────────
@@ -503,6 +503,7 @@ LINKS=(
   "Utilities|$DOTFILES/.config/delta/gruvbox.gitconfig:$HOME/.config/delta/gruvbox.gitconfig"
   "Utilities|$DOTFILES/.config/delta/dracula.gitconfig:$HOME/.config/delta/dracula.gitconfig"
   "Utilities|$DOTFILES/.config/lazygit/config.yml:$HOME/.config/lazygit/config.yml"
+  "Utilities|$DOTFILES/.config/fastfetch/config.jsonc:$HOME/.config/fastfetch/config.jsonc"
   "Utilities|$DOTFILES/.config/yazi/keymap.toml:$HOME/.config/yazi/keymap.toml"
   "Utilities|$DOTFILES/.config/yazi/plugins/smart-enter.yazi:$HOME/.config/yazi/plugins/smart-enter.yazi"
   "Utilities|$DOTFILES/.config/yazi/flavors:$HOME/.config/yazi/flavors"
@@ -717,6 +718,7 @@ install_apt_packages() {
 # in the versions file, so a line there pins it. fzf is checked at
 # /usr/local/bin, so an fzf elsewhere on PATH doesn't count as installed.
 RELEASES=(
+  'fastfetch|fastfetch --version|github_latest fastfetch-cli/fastfetch|https://github.com/fastfetch-cli/fastfetch/releases/download/$v/fastfetch-linux-$ARCH_FF.deb|'
   'bat|bat --version|github_latest sharkdp/bat|https://github.com/sharkdp/bat/releases/download/v$v/bat_${v}_$ARCH_DEB.deb|'
   'delta|delta --version|github_latest dandavison/delta|https://github.com/dandavison/delta/releases/download/$v/git-delta_${v}_$ARCH_DEB.deb|'
   'difftastic|difft --version|github_latest Wilfred/difftastic|https://github.com/Wilfred/difftastic/releases/download/$v/difft-$v-$ARCH_DIFFT.tar.gz|difft'
@@ -3977,7 +3979,7 @@ verify_cli_tools() {
   # Part id and the command it puts on PATH. Only the parts in this run count.
   for pair in bat:bat delta:delta fzf:fzf ripgrep:rg fd:fd jq:jq eza:eza zoxide:zoxide direnv:direnv \
       dust:dust duf:duf yazi:yazi btop:btop lazygit:lazygit glab:glab gh:gh tree-sitter:tree-sitter \
-      bw:bw uv:uv nvim:nvim serial:ports luals:lua-language-server difftastic:difft; do
+      bw:bw uv:uv nvim:nvim serial:ports luals:lua-language-server difftastic:difft fastfetch:fastfetch; do
     id=${pair%%:*}; t=${pair#*:}
     comp_wanted "$id" || continue
     command_exists "$t" || { echo "$t not found on PATH"; return 1; }
@@ -3989,12 +3991,15 @@ verify_cli_tools() {
   comp_wanted tree-sitter && { tree-sitter --version >/dev/null 2>&1 || { echo "tree-sitter won't run: $(tree-sitter --version 2>&1 | head -1)"; return 1; }; }
   comp_wanted bw && { bw --version >/dev/null 2>&1 || { echo "bw won't run: $(bw --version 2>&1 | head -1)"; return 1; }; }
   comp_wanted uv && { uv --version >/dev/null 2>&1 || { echo "uv won't run: $(uv --version 2>&1 | head -1)"; return 1; }; }
-  for pair in dust:dust duf:duf yazi:yazi glab:glab gh:gh difftastic:difft; do
+  for pair in dust:dust duf:duf yazi:yazi glab:glab gh:gh difftastic:difft fastfetch:fastfetch; do
     comp_wanted "${pair%%:*}" || continue
     t=${pair#*:}
     "$t" --version >/dev/null 2>&1             || { echo "$t won't run: $("$t" --version 2>&1 | head -1)"; return 1; }
   done
   comp_wanted direnv && { direnv version >/dev/null 2>&1 || { echo "direnv won't run: $(direnv version 2>&1 | head -1)"; return 1; }; }
+  # The config is JSON the tool reads at every run, so a wrong key shows up here.
+  comp_wanted fastfetch && { fastfetch --config "$DOTFILES/.config/fastfetch/config.jsonc" --pipe >/dev/null 2>"$d/err" \
+    || { echo "fastfetch config: $(head -1 "$d/err")"; return 1; }; }
   comp_wanted ripgrep && { rg -q needle "$d/hay" || { echo 'rg matched nothing in a file that contains the pattern'; return 1; }; }
   comp_wanted fd && { [[ -n "$(fd -t f hay "$d" 2>/dev/null)" ]] || { echo 'fd found no file that exists'; return 1; }; }
   comp_wanted jq && { printf '{"a":1}' | jq -e '.a == 1' >/dev/null 2>&1 || { echo 'jq filter returned the wrong result'; return 1; }; }
@@ -4323,6 +4328,7 @@ COMPONENTS=(
   'jq|Command-line tools|jq|Claude Code status line reads JSON|||command_exists jq|install_release jq|Command-line tools|'
   'lazygit|Command-line tools|lazygit|terminal UI for git|||command_exists lazygit|install_release lazygit|Command-line tools|'
   'glab|Command-line tools|glab|GitLab CLI|||command_exists glab|install_release glab|Command-line tools|'
+  'fastfetch|Command-line tools|fastfetch|system summary, replaces neofetch|||command_exists fastfetch|install_release fastfetch|Command-line tools|'
   'gh|Command-line tools|gh|GitHub CLI|||command_exists gh|install_gh|Command-line tools|'
   'bw|Command-line tools|Bitwarden CLI|git credential helper for HTTPS remotes|||command_exists bw|install_bw|Command-line tools|'
   'uv|Python and editor tooling|uv|Python versions, projects and venvs|||command_exists uv|install_uv|Python|'

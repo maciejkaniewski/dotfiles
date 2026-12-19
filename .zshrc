@@ -393,6 +393,8 @@ fi
 
 # cpwd — copy the current directory to the clipboard, without a trailing newline
 command -v kitten &>/dev/null && alias cpwd='print -rn -- $PWD | kitten clipboard'
+# neofetch is archived and left Ubuntu's archive after 24.04. fastfetch takes the same job.
+command -v fastfetch &>/dev/null && alias neofetch=fastfetch
 
 # s — ssh through kitty's ssh kitten (shell integration and `kitten transfer`
 # on the remote). Only inside kitty; `ssh` itself stays the plain client. A

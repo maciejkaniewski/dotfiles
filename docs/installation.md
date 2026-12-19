@@ -77,6 +77,7 @@ At the end of `--setup` you are asked for your git name and email, which go into
 | Tool | Version | Description |
 |---|---|---|
 | [delta](https://github.com/dandavison/delta) | latest | Git diff viewer |
+| [fastfetch](https://github.com/fastfetch-cli/fastfetch) | latest | System summary without a logo, replacing neofetch (archived upstream, and gone from Ubuntu's archive after 24.04). `.config/fastfetch/config.jsonc` frames it in system, desktop and hardware sections, with icons, bars for memory, disk and battery, and a colour row. It uses the terminal's palette, so the theme picker's kitty theme colours it and it needs no file per theme. `neofetch` is an alias for it (GitHub `.deb`) |
 | [difftastic](https://github.com/Wilfred/difftastic) | latest | Diffs by syntax rather than by line: `git dft`, and a second diff view in lazygit, where `\|` switches (GitHub release) |
 | [lazygit](https://github.com/jesseduffield/lazygit) | latest | Terminal UI for git |
 | [glab](https://gitlab.com/gitlab-org/cli) | latest | GitLab CLI — merge requests, pipelines and issues from the terminal (gitlab.com `.deb`, replacing Ubuntu's much older apt package). Log in once per host with `glab auth login --hostname <your GitLab host>`. The token stays in `~/.config/glab-cli/`, which is not tracked |
